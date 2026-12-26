@@ -48,6 +48,8 @@ dipindah ke luar layar dan dilepas dari taskbar, jadi halamannya tetap ada dan b
 1. Tugasnya harus punya satu langkah **Publikasikan** dengan sasaran tombol Post, tanpa langkah Berhenti di depannya.
 2. Centang video di tab **Konten**, klik **Posting sekarang** atau **Jadwalkan**, lalu centang akun tujuannya. Video berikutnya menyusul dengan jeda acak.
    Satu video ke dua tujuan menjadi dua baris, jadi kegagalan di satu tempat tidak mengulang yang lain. Pilihan tujuan diingat per subfolder konten.
+   Saat menjadwalkan, **Waktu posting** memilih template jam dalam sehari, misalnya 08.00, 12.00, 19.00. Tiap video memakai jam kosong berikutnya dan
+   berlanjut ke hari sesudahnya. Template bisa diubah, dibuat sendiri, atau dihapus dari dialog itu.
 3. Caption, link, hashtag, dan teks tombol dikunci saat itu. Hasilnya ada di tab **Posting**.
 
 - **Terposting**: Publish ditekan dan jendela pembuat Reel tertutup, atau teks tanda berhasil di langkahnya muncul.

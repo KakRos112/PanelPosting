@@ -92,11 +92,47 @@ pub struct Data {
     pub targets: BTreeMap<String, Vec<crate::posting::Target>>,
     /// Jeda acak antar posting yang terakhir dipakai, menit
     pub gap: [u32; 2],
+    /// Template waktu posting. `None` berarti belum pernah diisi, jadi diberi contoh; daftar kosong berarti sengaja dihapus.
+    pub slots: Option<Vec<Slots>>,
+    /// Template yang terakhir dipakai. Kosong berarti jeda acak.
+    pub plan: String,
     /// Bentuk lama: satu daftar langkah. Hanya dibaca, untuk dipindahkan ke `tasks`.
     #[serde(skip_serializing)]
     steps: Vec<Step>,
     /// Hasil pilihan acak per akun dan langkah, yang terbaru di belakang.
     pub used: BTreeMap<String, Vec<String>>,
+}
+
+/// Jam posting dalam sehari, misalnya "08:00".
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Slots {
+    pub id: String,
+    pub name: String,
+    pub times: Vec<String>,
+}
+
+impl Slots {
+    /// Rapikan: jam diurutkan dan yang sama digabung.
+    pub fn tidy(mut self) -> Result<Self, String> {
+        self.name = self.name.trim().to_string();
+        if self.name.is_empty() {
+            return Err("Isi nama template.".into());
+        }
+        let good = |t: &String| {
+            let part = |s: &str, max: u8| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u8>().is_ok_and(|n| n < max);
+            t.split_once(':').is_some_and(|(h, m)| part(h, 24) && part(m, 60))
+        };
+        if self.times.is_empty() || !self.times.iter().all(good) {
+            return Err("Isi semua jamnya, minimal satu.".into());
+        }
+        self.times.sort();
+        self.times.dedup();
+        if self.id.is_empty() {
+            self.id = id();
+        }
+        Ok(self)
+    }
 }
 
 pub struct Store {
@@ -205,6 +241,12 @@ impl Data {
         }
         if self.gap == [0, 0] {
             self.gap = [20, 40];
+        }
+        if self.slots.is_none() {
+            let made = |name: &str, times: &[&str]| Slots { id: id(), name: name.into(), times: times.iter().map(|t| t.to_string()).collect() };
+            let slots = vec![made("Sehari 2x", &["11:00", "19:00"]), made("Sehari 3x", &["08:00", "12:00", "19:00"])];
+            self.plan = slots[1].id.clone();
+            self.slots = Some(slots);
         }
         if self.folder.is_empty() {
             self.folder = r"D:\Konten\Siap Posting".into();

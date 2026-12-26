@@ -141,6 +141,20 @@
   <h2></h2>
   <p id="postWhat"></p>
   <fieldset id="postTo"><legend>Tujuan, dikerjakan bergiliran dari atas ke bawah</legend><div id="targets"></div></fieldset>
+  <div id="postPlan">
+    <label for="planPick">Waktu posting</label>
+    <div class="bar"><select id="planPick"></select>
+      <button type="button" id="planEdit" class="only" data-icon="pencil-simple" aria-label="Ubah template" data-tip="Ganti nama atau jam template ini, atau hapus."></button>
+      <button type="button" id="planNew" class="only" data-icon="plus" aria-label="Template baru" data-tip="Buat template waktu sendiri."></button></div>
+    <fieldset id="planForm" hidden><legend>Template waktu</legend>
+      <label>Nama <input id="planName" spellcheck="false" placeholder="Misalnya Sehari 4x"></label>
+      <span class="caption">Jam posting dalam sehari</span>
+      <div id="planTimes"></div>
+      <p id="planError" class="error" role="alert"></p>
+      <div class="bar"><button type="button" id="planDelete" data-icon="trash" aria-label="Hapus template" data-tip="Jadwal yang sudah dibuat tidak ikut terhapus."><span>Hapus</span></button><span class="grow"></span><button type="button" id="planCancel" data-icon="x" aria-label="Batal mengubah" data-tip="Tutup tanpa menyimpan template.">Batal</button><button type="button" id="planSave" data-icon="floppy-disk" aria-label="Simpan template" data-tip="Simpan dan pakai template ini.">Simpan template</button></div>
+    </fieldset>
+    <div id="planUse"><label>Mulai tanggal <input id="planDate" type="date"></label><ol id="planList" aria-label="Rencana jadwal"></ol></div>
+  </div>
   <label id="postTimeLabel">Jam mulai <input id="postTime" type="datetime-local"></label>
   <div id="postGap" class="pair">
     <label>Jeda paling cepat (menit) <input id="gapLow" type="number" min="1" max="1440"></label>

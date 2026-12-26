@@ -805,6 +805,131 @@ function goals(list, saved) {
   });
 }
 
+// ---------- Template waktu ----------
+/** Video dan tujuan dialog yang sedang terbuka; `edit` adalah id template yang diubah, '' untuk yang baru. */
+const plan = { list: [], edit: null };
+const slotsNow = () => (data.slots || []).find((s) => s.id === $('planPick').value);
+const goalsNow = () => [...$('targets').children].filter((row) => row.tick.checked).map((row) => ({ account: row.account, task: row.task.value }));
+
+/** Pasangkan tiap video dengan jam berikutnya. Jam yang sudah lewat atau sudah terisi di tujuan yang sama dilewati. */
+function planTimes() {
+  const slots = slotsNow();
+  const first = new Date(`${$('planDate').value}T00:00`);
+  if (!slots || !first.getTime()) return [];
+  const to = goalsNow().map((t) => t.account);
+  const minute = (time) => Math.floor(time / 60000);
+  const taken = new Set(data.postings.filter((p) => p.status === 'waiting' && to.includes(p.account)).map((p) => minute(p.time)));
+  const free = (function* () {
+    for (let day = 0; ; day++) for (const slot of slots.times) {
+      const time = new Date(first.getFullYear(), first.getMonth(), first.getDate() + day, ...slot.split(':').map(Number)).getTime();
+      if (time > Date.now() + 60000 && !taken.has(minute(time))) yield time;
+    }
+  })();
+  const again = $('postAgain').checked;
+  const has = (path, account) => data.postings.some((p) => p.video === path && p.account === account && !['failed', 'missed'].includes(p.status));
+  let next = free.next().value;
+  return plan.list.map((path) => {
+    const skip = !again && to.length > 0 && to.every((account) => has(path, account));
+    const time = next;
+    if (!skip) next = free.next().value;
+    return { path, time, skip };
+  });
+}
+function showPlan() {
+  const slots = slotsNow();
+  const later = !$('postPlan').hidden;
+  $('planUse').hidden = !slots || plan.edit !== null;
+  $('planForm').hidden = plan.edit === null;
+  $('planPick').disabled = $('planNew').disabled = plan.edit !== null;
+  $('planEdit').disabled = !slots || plan.edit !== null;
+  if (later) {
+    $('postTimeLabel').hidden = !!slots || plan.edit !== null;
+    $('postGap').hidden = !!slots || plan.edit !== null || plan.list.length < 2;
+  }
+  $('postDialog').querySelector('button[value=ok]').disabled = plan.edit !== null;
+  if (!slots) return;
+  const day = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });
+  const clock = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' });
+  let last = '';
+  $('planList').replaceChildren(...planTimes().map(({ path, time, skip }) => {
+    const date = skip ? '' : day.format(time);
+    const row = el('li', { className: skip ? 'skip' : '' }, el('span', { textContent: date === last ? '' : date }), el('b', { textContent: skip ? '–' : clock.format(time) }), el('span', { textContent: skip ? `${fileName(path)}, sudah pernah` : fileName(path) }));
+    if (date) last = date;
+    return row;
+  }));
+}
+function fillPlans() {
+  const all = data.slots || [];
+  $('planPick').replaceChildren(...all.map((s) => el('option', { value: s.id, textContent: `${s.name} (${s.times.join(', ').replaceAll(':', '.')})` })), el('option', { value: '', textContent: 'Jam mulai dan jeda acak' }));
+  $('planPick').value = all.some((s) => s.id === data.plan) ? data.plan : '';
+}
+function timeRow(value) {
+  const row = el('span', { className: 'slot' }, el('input', { type: 'time', value, ariaLabel: 'Jam posting' }),
+    hint(el('button', { type: 'button', className: 'only', onclick: () => {
+      row.remove();
+      showTimes();
+    } }, icon('x')), 'Hapus jam ini'));
+  return row;
+}
+const addTime = hint(el('button', { type: 'button', onclick: () => {
+  const row = timeRow('');
+  addTime.before(row);
+  showTimes();
+  row.firstChild.focus();
+} }, icon('plus'), 'Tambah jam'), 'Tambah jam');
+function showTimes() {
+  const rows = $('planTimes').querySelectorAll('.slot');
+  for (const row of rows) row.lastChild.disabled = rows.length < 2;
+}
+function editPlan(slots) {
+  plan.edit = slots.id;
+  $('planName').value = slots.name;
+  $('planTimes').replaceChildren(...slots.times.map(timeRow), addTime);
+  $('planError').textContent = '';
+  $('planDelete').hidden = !slots.id;
+  $('planDelete').lastElementChild.textContent = 'Hapus';
+  showTimes();
+  showPlan();
+  $('planName').focus();
+}
+async function closePlan(command, args) {
+  try {
+    if (command) {
+      data = await invoke(command, args);
+      fillPlans();
+    }
+    plan.edit = null;
+    showPlan();
+    $('planPick').focus();
+  } catch (error) {
+    $('planError').textContent = String(error);
+  }
+}
+$('planEdit').onclick = () => editPlan(slotsNow());
+$('planNew').onclick = () => editPlan({ id: '', name: '', times: ['08:00', '19:00'] });
+$('planCancel').onclick = () => closePlan();
+$('planSave').onclick = () => closePlan('save_slots', { slots: { id: plan.edit, name: $('planName').value, times: [...$('planTimes').querySelectorAll('input')].map((i) => i.value) } });
+$('planDelete').onclick = () => {
+  const text = $('planDelete').lastElementChild;
+  if (text.textContent === 'Hapus') text.textContent = 'Klik lagi untuk menghapus';
+  else closePlan('delete_slots', { id: plan.edit });
+};
+// Enter dan Escape di sini milik template, bukan dialog jadwalnya.
+$('planForm').onkeydown = (event) => {
+  if (event.key === 'Enter' && event.target.matches('input')) {
+    event.preventDefault();
+    $('planSave').click();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    closePlan();
+  }
+};
+$('postDialog').addEventListener('close', () => {
+  plan.edit = null;
+  $('postDialog').querySelector('button[value=ok]').disabled = false;
+});
+$('planPick').onchange = $('planDate').oninput = $('postAgain').onchange = showPlan;
+
 function askPost(later) {
   const list = videos.map((v) => v.path).filter((path) => picked.has(path));
   const groups = new Set(videos.filter((v) => picked.has(v.path)).map((v) => v.group));
@@ -814,25 +939,34 @@ function askPost(later) {
   hint(dialog.querySelector('button[value=ok]'), later ? 'Jadwalkan' : 'Posting sekarang', later ? 'Panel akan memposting sendiri saat jamnya tiba.' : 'Panel menekan tombol Publish atau Posting sendiri. Tidak bisa dibatalkan setelah terposting.');
   $('postTo').hidden = false;
   $('targets').replaceChildren(...goals(list, data.targets[group] || []));
+  Object.assign(plan, { list, edit: null });
+  $('postPlan').hidden = !later;
   $('postTimeLabel').hidden = !later;
   $('postTime').value = local(nextHour());
+  $('planDate').value = $('planDate').min = local(Date.now()).slice(0, 10);
+  if (later) fillPlans();
+  else $('planPick').value = '';
   $('postGap').hidden = list.length < 2;
   [$('gapLow').value, $('gapHigh').value] = data.gap;
   $('postAgain').checked = false;
   const old = () => {
     const rows = [...$('targets').children];
     $('postAgainLabel').hidden = !rows.some((row) => row.tick.checked && row.sent);
+    showPlan();
   };
   $('postAgainLabel').lastElementChild.textContent = 'Posting lagi juga yang sudah pernah. Tanpa ini, yang sudah pernah dilewati.';
   $('targets').onchange = old;
   old();
   $('postHint').textContent = `${group === null ? 'Videonya dari beberapa folder, jadi pilihan tujuan tidak diingat.' : `Tujuan ini diingat untuk ${group ? `folder ${group}` : 'video di folder utama'}.`} Caption dan teks tombol dikunci sekarang, jadi perubahan sesudahnya tidak ikut.`;
   submit(dialog, async () => {
-    const time = later ? new Date($('postTime').value).getTime() : null;
-    if (later && !time) throw 'Isi jam mulainya.';
+    const slots = later && slotsNow();
+    const times = slots ? planTimes().map((v) => v.time) : [];
+    if (slots && !times.length) throw 'Isi tanggal mulainya.';
+    const time = later && !slots ? new Date($('postTime').value).getTime() : null;
+    if (later && !slots && !time) throw 'Isi jam mulainya.';
     const gap = [Number($('gapLow').value), Number($('gapHigh').value)].map((n) => Math.max(0, Math.round(n) || 0));
-    const targets = [...$('targets').children].filter((row) => row.tick.checked).map((row) => ({ account: row.account, task: row.task.value }));
-    data = await invoke('add_postings', { new: { videos: list, targets, group, time, gap: list.length > 1 ? gap : data.gap, again: $('postAgain').checked } });
+    const targets = goalsNow();
+    data = await invoke('add_postings', { new: { videos: list, targets, group, time, gap: list.length > 1 && !slots ? gap : data.gap, times, plan: later ? $('planPick').value : null, again: $('postAgain').checked } });
     picked.clear();
     showPicked();
     showTab('posts');
@@ -852,7 +986,7 @@ async function actPost(id, action, time = null) {
 function askTime(post) {
   const dialog = postDialog('Ubah jam', fileName(post.video), 'Simpan', 'calendar-blank');
   hint(dialog.querySelector('button[value=ok]'), 'Simpan', 'Posting menunggu sampai jam ini.');
-  for (const id of ['postTo', 'postGap', 'postAgainLabel']) $(id).hidden = true;
+  for (const id of ['postTo', 'postPlan', 'postGap', 'postAgainLabel']) $(id).hidden = true;
   $('postTimeLabel').hidden = false;
   $('postTime').value = local(post.time > Date.now() ? post.time : nextHour());
   $('postHint').textContent = '';

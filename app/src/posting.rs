@@ -62,6 +62,12 @@ pub struct New {
     pub time: Option<u64>,
     /// Jeda acak antar video, menit
     pub gap: [u32; 2],
+    /// Jam tiap video menurut template waktu, seurutan `videos`. Kosong berarti memakai `time` dan `gap`.
+    #[serde(default)]
+    pub times: Vec<u64>,
+    /// Template yang dipakai, diingat untuk jadwal berikutnya. `None` untuk posting sekarang.
+    #[serde(default)]
+    pub plan: Option<String>,
     /// Buat juga untuk tujuan yang sudah pernah menerima video itu
     pub again: bool,
 }
@@ -110,12 +116,16 @@ pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
     if new.targets.is_empty() {
         return Err("Centang minimal satu tujuan.".into());
     }
+    let fixed = !new.times.is_empty();
+    if fixed && new.times.len() != new.videos.len() {
+        return Err("Jumlah jam tidak sama dengan jumlah video.".into());
+    }
     let [low, high] = new.gap;
-    if new.videos.len() > 1 && (low < 1 || high < low || high > 1440) {
+    if !fixed && new.videos.len() > 1 && (low < 1 || high < low || high > 1440) {
         return Err("Jeda harus 1 sampai 1440 menit, dan angka kedua tidak boleh lebih kecil.".into());
     }
     let mut time = new.time.unwrap_or(now);
-    if time + MINUTE < now {
+    if new.times.iter().copied().min().unwrap_or(time) + MINUTE < now {
         return Err("Jam itu sudah lewat.".into());
     }
     let gone: Vec<&String> = new.videos.iter().filter(|v| !std::path::Path::new(v).is_file()).collect();
@@ -146,7 +156,10 @@ pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
     }
     let pattern = template::choices(&data.draft.button);
     let before = data.postings.len();
-    for video in &new.videos {
+    for (at, video) in new.videos.iter().enumerate() {
+        if fixed {
+            time = new.times[at];
+        }
         let start = data.postings.len();
         for (target, account) in new.targets.iter().zip(&accounts) {
             let twice = data.postings.iter().any(|p| p.video == *video && p.account == account.id && !matches!(p.status, Failed | Missed));
@@ -165,7 +178,7 @@ pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
             let (content, title) = (data.content(video), data.title(video));
             data.postings.push(Posting { id: id(), account: account.id.clone(), task: target.task.clone(), video: video.clone(), content, title, button, time, ..Default::default() });
         }
-        if data.postings.len() > start {
+        if !fixed && data.postings.len() > start {
             let span = (high.saturating_sub(low) as u64 * MINUTE) as usize;
             time += low as u64 * MINUTE + template::random(span + 1) as u64;
         }
@@ -173,7 +186,12 @@ pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
     if data.postings.len() == before {
         return Err("Sudah diposting atau dijadwalkan ke semua tujuan yang dicentang.".into());
     }
-    data.gap = new.gap;
+    if !fixed {
+        data.gap = new.gap;
+    }
+    if let Some(plan) = new.plan {
+        data.plan = plan;
+    }
     if let Some(group) = new.group {
         data.targets.insert(group, new.targets);
     }
@@ -248,7 +266,7 @@ mod tests {
     }
 
     fn new(videos: &[&str], again: bool) -> New {
-        New { videos: videos.iter().map(|v| v.to_string()).collect(), targets: vec![Target { account: "a".into(), task: "t".into() }], group: None, time: Some(NOW), gap: [20, 40], again }
+        New { videos: videos.iter().map(|v| v.to_string()).collect(), targets: vec![Target { account: "a".into(), task: "t".into() }], group: None, time: Some(NOW), gap: [20, 40], times: Vec::new(), plan: None, again }
     }
 
     fn video() -> String {
@@ -291,6 +309,18 @@ mod tests {
         d.draft.button = "A".into();
         add(&mut d, new(&[&video], false), NOW).unwrap();
         assert_eq!(d.postings[0].title, "Rok");
+    }
+
+    #[test]
+    fn template_times_are_used_as_given() {
+        let video = video();
+        let mut d = data(&video);
+        let with = |times: Vec<u64>| New { times, time: None, gap: [7, 7], plan: Some("p".into()), ..new(&[&video], false) };
+        assert!(add(&mut d, with(vec![NOW, NOW]), NOW).is_err());
+        assert!(add(&mut d, with(vec![NOW - 5 * MINUTE]), NOW).unwrap_err().contains("lewat"));
+        add(&mut d, with(vec![NOW + 90 * MINUTE]), NOW).unwrap();
+        assert_eq!((d.postings[0].time, d.plan.as_str()), (NOW + 90 * MINUTE, "p"));
+        assert_ne!(d.gap, [7, 7]);
     }
 
     #[test]

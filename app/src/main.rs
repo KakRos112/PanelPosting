@@ -893,6 +893,36 @@ fn postings_changed(handle: &AppHandle, data: &Data) {
     let _ = handle.emit("postings", &data.postings);
 }
 
+/// Simpan template waktu; id kosong berarti template baru. Yang disimpan langsung menjadi pilihan.
+#[tauri::command(async)]
+fn save_slots(app: Shared, slots: store::Slots) -> Result<Data, String> {
+    let slots = slots.tidy()?;
+    app.change(|d| {
+        let list = d.slots.get_or_insert_default();
+        if list.iter().any(|s| s.id != slots.id && s.name.eq_ignore_ascii_case(&slots.name)) {
+            return Err(format!("Sudah ada template bernama \"{}\".", slots.name));
+        }
+        d.plan = slots.id.clone();
+        match list.iter_mut().find(|s| s.id == slots.id) {
+            Some(old) => *old = slots,
+            None => list.push(slots),
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+fn delete_slots(app: Shared, id: String) -> Result<Data, String> {
+    app.change(|d| {
+        let list = d.slots.get_or_insert_default();
+        list.retain(|s| s.id != id);
+        if d.plan == id {
+            d.plan = list.first().map(|s| s.id.clone()).unwrap_or_default();
+        }
+        Ok(())
+    })
+}
+
 #[tauri::command(async)]
 fn add_postings(handle: AppHandle, app: Shared, new: New) -> Result<Data, String> {
     let data = app.change(|d| {
@@ -1039,7 +1069,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_account, chrome_paths, open_profile, select_account, status, phones, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste,
+            load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste,
             open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, session, show_step, read_log, clear_log, read_shot, view::compact, view::to_tray
         ])
         .build(tauri::generate_context!())
