@@ -232,7 +232,8 @@ dialog textarea { margin-bottom: 12px; }
 .compact #workTitle { display: none; }
 
 /* Log menggantikan daftar langkah */
-#log, #copyLog, #clearLog { display: none; }
+#log, #logOf, #copyLog, #clearLog { display: none; }
+.logs #logOf { display: block; margin-bottom: 6px; }
 .logs #copyLog, .logs #clearLog { display: inline-flex; }
 .logs #undo, .logs #redo, .logs #lock, .logs #addStep, .logs .steps-head, .logs #steps, .logs #editor { display: none; }
 .logs #log { display: block; flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }

@@ -54,6 +54,8 @@ struct App {
 #[derive(Serialize, Clone, Default)]
 struct Job {
     running: bool,
+    /// ID tugasnya
+    task: String,
     /// Nama video bila ini posting dari antrean
     title: String,
     results: BTreeMap<String, Value>,
@@ -79,6 +81,11 @@ impl App {
         let guard = self.working.try_lock().map_err(|_| "Masih ada pekerjaan lain berjalan.".to_string())?;
         self.stop.store(false, Ordering::SeqCst);
         Ok(guard)
+    }
+
+    /// Untuk berpindah tampilan. Tugas yang berjalan memegang salinan akun dan langkahnya sendiri, jadi tidak ikut berpindah.
+    fn look(&self) -> Result<Option<MutexGuard<'_, ()>>, String> {
+        if self.job.lock().unwrap().running { Ok(None) } else { self.busy().map(Some) }
     }
 
     fn account(&self) -> Result<Account, String> {
@@ -108,7 +115,8 @@ impl App {
     }
 
     fn note(&self, handle: &AppHandle, entry: Entry) {
-        let entry = Entry { time: log::now(), ..entry };
+        let task = if entry.task.is_empty() { self.job.lock().unwrap().task.clone() } else { entry.task.clone() };
+        let entry = Entry { time: log::now(), task, ..entry };
         self.log.lock().unwrap().add(entry.clone());
         let _ = handle.emit("log", entry);
     }
@@ -263,7 +271,7 @@ fn set_hidden(app: Shared, hidden: bool) -> Result<Data, String> {
 
 #[tauri::command(async)]
 fn select_task(app: Shared, id: String) -> Result<Data, String> {
-    let _one = app.busy()?;
+    let _one = app.look()?;
     app.change(|d| {
         d.task = d.task(&id)?.id.clone();
         Ok(())
@@ -336,7 +344,7 @@ fn open_profile(app: Shared, id: String) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn select_account(app: Shared, id: String) -> Result<Data, String> {
-    let _one = app.busy()?;
+    let _one = app.look()?;
     app.change(|d| {
         if !d.accounts.iter().any(|a| a.id == id) {
             return Err("Akun tidak ditemukan.".into());
@@ -629,8 +637,8 @@ fn read_log(app: Shared) -> Vec<Entry> {
 }
 
 #[tauri::command(async)]
-fn clear_log(app: Shared) -> Result<(), String> {
-    app.log.lock().unwrap().clear()
+fn clear_log(app: Shared, task: String) -> Result<(), String> {
+    app.log.lock().unwrap().clear(&task)
 }
 
 /// Gambar layar dari langkah yang gagal, sebagai data URL.
@@ -672,7 +680,7 @@ fn run(handle: AppHandle, app: Shared, from: usize, only: bool) -> Result<String
 
 fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -> Result<String, String> {
     let title = work.posting.as_ref().map_or(String::new(), |_| work.video_name());
-    let job = Job { running: true, title, ..Default::default() };
+    let job = Job { running: true, title, task: work.task.id.clone(), ..Default::default() };
     *app.job.lock().unwrap() = job.clone();
     let _ = handle.emit("begin", job);
     view::tell(handle, "berjalan");
@@ -700,7 +708,7 @@ fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -
     }
     {
         let mut job = app.job.lock().unwrap();
-        *job = Job { running: false, text, state, results: std::mem::take(&mut job.results), title: std::mem::take(&mut job.title) };
+        *job = Job { running: false, text, state, results: std::mem::take(&mut job.results), title: std::mem::take(&mut job.title), task: std::mem::take(&mut job.task) };
     }
     drop(one);
     let _ = handle.emit("done", app.job.lock().unwrap().clone());
@@ -795,7 +803,7 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
         let note = |kind: &str, text: &str, detail: String, shot: String| {
             let name = if step.label.is_empty() { &step.action } else { &step.label };
             let seconds = begun.elapsed().as_secs_f64();
-            app.note(handle, Entry { time: 0, kind: kind.into(), step: format!("{}. {name}", index + 1), text: text.into(), detail, seconds, shot });
+            app.note(handle, Entry { kind: kind.into(), step: format!("{}. {name}", index + 1), text: text.into(), detail, seconds, shot, ..Default::default() });
         };
         let done = match (step.action.as_str(), &work.posting) {
             ("publish", None) => Ok(Done::Halt(format!("Siap. Periksa di {}. Belum dipublikasikan.", if phone { "HP" } else { "Chrome" }))),
@@ -997,7 +1005,7 @@ fn start_posting(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, item: P
             }
         }
         Err(text) => {
-            app.note(handle, Entry { kind: "fail".into(), text: format!("Posting {}: {text}", item.video), ..Default::default() });
+            app.note(handle, Entry { kind: "fail".into(), task: item.task.clone(), text: format!("Posting {}: {text}", item.video), ..Default::default() });
             let _ = app.posting(handle, &item.id, |p| (p.status, p.note, p.done) = (Status::Failed, text, log::now()));
         }
     }
@@ -1061,7 +1069,9 @@ fn main() {
             let store = Store::open(dir.clone())?;
             // Folder yang sedang tidak ada (misalnya drive dilepas) tidak boleh menghalangi aplikasi terbuka.
             let _ = allow_folder(app.handle(), &store.data.folder);
-            let log = Mutex::new(Log::open(dir.join("log.jsonl")));
+            let mut log = Log::open(dir.join("log.jsonl"));
+            log.adopt(&store.data.tasks.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>());
+            let log = Mutex::new(log);
             app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), job: Default::default(), view: Default::default(), in_tray: AtomicBool::new(false) });
             view::tray(app)?;
             let handle = app.handle().clone();

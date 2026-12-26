@@ -61,6 +61,10 @@ const RESULT = { need: 'Sasaran belum dipilih', run: 'Berjalan', ok: 'Berhasil',
 let data;
 let busy = false;
 let running = false; // tugas sedang dijalankan, bukan pekerjaan Chrome lain
+let logTask = ''; // tugas yang lognya ditampilkan
+let lastTask = '';
+let jobTask = ''; // tugas yang terakhir berjalan
+let looking = false; // sedang melihat tugas lain selagi ada yang berjalan
 let attached = false; // tugasnya dimulai sebelum jendela ini dibuka
 let selected = null; // id langkah yang dipilih
 let options = {}; // alternatif XPath hasil Pilih, per langkah
@@ -215,15 +219,23 @@ async function settle() {
   if (job.running) attach(job);
 }
 /** Ikuti tugas yang tidak dimulai dari jendela ini: dari jadwal, atau sebelum jendela dibuka lagi dari tray. */
+/** Log ikut pindah ke tugas yang mulai berjalan, kecuali pengguna sedang melihat tugas lain. */
+function follow(id) {
+  jobTask = id;
+  if (looking && id === data.task) looking = false;
+  if (!looking) logFor(id);
+}
 function attach(job) {
+  follow(job.task);
   attached = running = true;
   setBusy(true, true);
-  notice(job.title ? `Memposting ${job.title}…` : 'Berjalan…');
+  const name = data.tasks.find((t) => t.id === job.task)?.name;
+  notice(job.title ? `Memposting ${job.title}${name ? `, tugas ${name}` : ''}…` : 'Berjalan…');
 }
 
 function setBusy(on, stoppable = false) {
   busy = on;
-  document.querySelectorAll('header button:not(#theme), #task, #taskMenu, #lock').forEach((b) => (b.disabled = on));
+  document.querySelectorAll('header button:not(#theme), #task, #taskMenu, #lock').forEach((b) => (b.disabled = on && !(running && ['account', 'task'].includes(b.id))));
   $('stop').hidden = !(on && stoppable);
   $('run').hidden = on && stoppable;
   // Elemen yang sedang dipilih akan hilang bila jendelanya dibuang; tugas tidak.
@@ -255,11 +267,13 @@ async function change(command, args) {
 }
 
 // ---------- Akun ----------
-async function refresh() {
-  if (busy) return;
+/** `anyway`: akun yang dilihat baru diganti, jadi keadaannya dibaca sekali walau ada tugas berjalan. */
+async function refresh(anyway = false) {
+  if (busy && !anyway) return;
   try {
+    const of = data.current;
     const now = await invoke('status');
-    if (busy) return;
+    if ((busy && !anyway) || of !== data.current) return;
     if (now.phone) {
       const { state, name, free } = now.phone;
       // Kabel baru terpasang lagi: layarnya ikut disambung lagi.
@@ -272,7 +286,7 @@ async function refresh() {
     }
     $('status').textContent = !now.open ? 'Chrome tertutup' : now.user ? `Sudah login, ID ${now.user}` : 'Belum login. Login di Chrome atau impor cookies.';
     $('status').className = `status ${now.open ? (now.user ? 'ok' : 'warn') : ''}`;
-    $('closeChrome').disabled = !now.open;
+    $('closeChrome').disabled = busy || !now.open;
   } catch (error) {
     $('status').textContent = String(error);
   }
@@ -390,11 +404,11 @@ async function chooseAccount(id) {
     notice(String(error), 'fail');
   }
   selected = null;
-  results = {};
+  if (!running) results = {};
   render();
   showDetail();
   showGallery();
-  refresh();
+  refresh(running);
   showSample();
 }
 $('editAccount').onclick = () => askAccount(account());
@@ -1114,7 +1128,7 @@ function postActions(post) {
     list.push(sure('x-circle', 'Tandai gagal', 'Pakai ini bila videonya tidak ada di akunnya. Setelah itu bisa dicoba lagi.', 'Ya, videonya tidak ada di akunnya', () => actPost(id, 'failed')));
   }
   if (post.shot) list.push(button('image', 'Lihat layar', 'Tampilan Chrome atau HP saat posting ini berakhir.', () => showShot(post)));
-  if (status === 'failed' || status === 'check') list.push(button('scroll', 'Lihat log', 'Catatan lengkap tiap langkah, termasuk galatnya.', () => showLog(true)));
+  if (status === 'failed' || status === 'check') list.push(button('scroll', 'Lihat log', 'Catatan lengkap tiap langkah, termasuk galatnya.', () => showLog(true, post.task)));
   list.push(sure('trash', status === 'waiting' ? 'Batalkan jadwal' : 'Hapus dari daftar', status === 'waiting' ? 'Video ini tidak akan diposting.' : 'Hanya menghapus catatannya. Postingannya tidak berubah.', status === 'waiting' ? 'Ya, batalkan jadwal' : 'Ya, hapus catatan', () => actPost(id, 'delete')));
   return list;
 }
@@ -1260,7 +1274,7 @@ function ask(title, label, value, from, task) {
 async function changeTask(command, args) {
   await change(command, args);
   selected = null;
-  results = {};
+  if (!running) results = {};
   render();
 }
 $('task').onchange = () => changeTask('select_task', { id: $('task').value }).catch((e) => {
@@ -1444,6 +1458,11 @@ function render() {
   $('account').dataset.platform = now ? now.kind || 'facebook' : '';
   $('task').replaceChildren(...tasksOf().map((t) => el('option', { value: t.id, textContent: t.name, selected: t.id === data.task })));
   if (at() < 0) selected = null;
+  if (data.task !== lastTask) {
+    lastTask = data.task;
+    looking = running && data.task !== jobTask;
+    logFor(data.task);
+  }
   if (tab === 'screen' && !onPhone()) showTab('content');
   followScreen();
   drawSteps();
@@ -1776,7 +1795,7 @@ const mirror = createMirror($('live'), {
 let lane = Promise.resolve();
 /** Samakan sambungan layar dengan tab, akun, dan mode ringkas yang sekarang. */
 function followScreen() {
-  const wanted = tab === 'screen' && onPhone() && !document.body.classList.contains('compact') ? data.current : null;
+  const wanted = tab === 'screen' && onPhone() && !document.body.classList.contains('compact') ? `hp ${account().serial}` : null;
   if (view.of && view.of !== wanted) {
     view.turn++;
     Object.assign(view, { state: 'mati', of: null });
@@ -1948,6 +1967,7 @@ function showStep(step) {
 
 function run(from, only) {
   if (busy) return;
+  jobTask = data.task;
   if (only) delete results[steps()[from].id];
   else for (const step of steps().slice(from)) delete results[step.id];
   drawSteps();
@@ -1970,6 +1990,7 @@ async function finish(job) {
   await settle();
 }
 await listen('begin', ({ payload }) => {
+  follow(payload.task);
   if (busy) return;
   results = {};
   drawSteps();
@@ -2010,13 +2031,23 @@ function logRow(entry) {
   return el('li', { className: `on-${entry.kind}` }, el('time', { textContent: clock(entry.time, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }), icon(LOGMARK[entry.kind] || 'minus'), body,
     el('span', { className: 'took', textContent: start ? '' : `${entry.seconds.toFixed(1)} dtk` }));
 }
+const logged = () => entries.filter((e) => e.task === logTask);
 function drawLog() {
-  $('log').replaceChildren(...entries.map(logRow));
-  if (!entries.length) $('log').append(el('li', { className: 'empty', textContent: 'Belum ada catatan. Jalankan tugas atau coba satu langkah.' }));
+  const list = logged();
+  $('logOf').textContent = `Log ${data.tasks.find((t) => t.id === logTask)?.name ?? 'tugas yang sudah dihapus'}`;
+  $('log').replaceChildren(...list.map(logRow));
+  if (!list.length) $('log').append(el('li', { className: 'empty', textContent: 'Belum ada catatan untuk tugas ini. Jalankan tugasnya atau coba satu langkah.' }));
   $('log').scrollTop = $('log').scrollHeight;
 }
 const logOpen = () => $('work').classList.contains('logs');
-function showLog(on) {
+/** Ganti tugas yang lognya ditampilkan. */
+function logFor(id) {
+  if (id === logTask) return;
+  logTask = id;
+  if ($('work').classList.contains('logs')) drawLog();
+}
+function showLog(on, of = running && !looking ? jobTask : data.task) {
+  logTask = of;
   $('work').classList.toggle('logs', on);
   // Selama log tampil, tombolnya menjadi jalan kembali.
   setIcon($('logs'), on ? 'arrow-left' : 'scroll');
@@ -2029,16 +2060,16 @@ $('logs').onclick = () => showLog(!logOpen());
 await listen('log', ({ payload }) => {
   entries.push(payload);
   if (entries.length > 1000) entries.shift();
-  if (!logOpen()) return;
+  if (!logOpen() || payload.task !== logTask) return;
   const list = $('log');
   // Tidak menggulir sendiri bila catatan lama sedang dibaca.
   const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
-  if (entries.length === 1) list.replaceChildren();
+  list.querySelector('.empty')?.remove();
   list.append(logRow(payload));
   if (atEnd) list.scrollTop = list.scrollHeight;
 });
 $('copyLog').onclick = async () => {
-  const text = entries.map((e) => [`[${clock(e.time, full)}] ${e.kind.toUpperCase()} ${e.step}`.trim(), e.text, e.detail, e.kind === 'start' ? '' : `Lama: ${e.seconds.toFixed(1)} detik`].filter(Boolean).join('\n')).join('\n\n');
+  const text = logged().map((e) => [`[${clock(e.time, full)}] ${e.kind.toUpperCase()} ${e.step}`.trim(), e.text, e.detail, e.kind === 'start' ? '' : `Lama: ${e.seconds.toFixed(1)} detik`].filter(Boolean).join('\n')).join('\n\n');
   try {
     await navigator.clipboard.writeText(text);
     notice('Log disalin.', 'ok');
@@ -2049,9 +2080,10 @@ $('copyLog').onclick = async () => {
 $('clearLog').onclick = (event) => {
   event.stopPropagation();
   const box = $('clearLog').getBoundingClientRect();
-  menu(box.right - 200, box.bottom + 4, [['Ya, kosongkan log', async () => {
-    await invoke('clear_log');
-    entries = [];
+  menu(box.right - 200, box.bottom + 4, [['Ya, kosongkan log ini', async () => {
+    const task = logTask;
+    await invoke('clear_log', { task });
+    entries = entries.filter((e) => e.task !== task);
     drawLog();
   }, false, 'trash'], ['Batal', () => {}, false, 'x-circle']]);
 };

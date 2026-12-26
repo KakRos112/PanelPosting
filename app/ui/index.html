@@ -112,8 +112,8 @@
       <button id="hidden" class="only toggle chrome" data-icon="monitor" aria-label="Tampilan Chrome" data-tip=""></button>
       <button id="logs" data-icon="scroll" aria-label="Log" data-tip="">Log</button>
       <span class="grow"></span>
-      <button id="copyLog" data-icon="copy" aria-label="Salin log" data-tip="Salin seluruh log sebagai teks, misalnya untuk dikirim saat minta bantuan.">Salin</button>
-      <button id="clearLog" data-icon="trash" aria-label="Kosongkan log" data-tip="Hapus semua catatan log. Tugas dan langkah tidak berubah.">Kosongkan</button>
+      <button id="copyLog" data-icon="copy" aria-label="Salin log" data-tip="Salin log tugas ini sebagai teks, misalnya untuk dikirim saat minta bantuan.">Salin</button>
+      <button id="clearLog" data-icon="trash" aria-label="Kosongkan log" data-tip="Hapus catatan log tugas ini. Log tugas lain, tugas, dan langkah tidak berubah.">Kosongkan</button>
       <button id="undo" class="only" data-icon="arrow-u-up-left" aria-label="Urungkan" data-tip="Batalkan perubahan langkah yang terakhir (Ctrl+Z)."></button>
       <button id="redo" class="only" data-icon="arrow-u-up-right" aria-label="Ulangi" data-tip="Kembalikan perubahan yang tadi diurungkan (Ctrl+Y)."></button>
       <button id="lock" class="only toggle" data-icon="lock-key-open" aria-label="Kunci langkah" data-tip=""></button>
@@ -123,6 +123,7 @@
     <div class="steps-head" aria-hidden="true"><span>No</span><span>Aksi</span><span>Langkah</span><span></span><span></span></div>
     <ol id="steps" role="listbox" aria-label="Langkah" tabindex="0"></ol>
     <div id="editor"></div>
+    <p id="logOf" class="hint"></p>
     <ol id="log" aria-label="Log langkah" tabindex="0"></ol>
   </section>
 </main>

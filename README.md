@@ -68,7 +68,7 @@ Jadwal hanya berjalan selama panel terbuka atau di tray dan PC tidak tidur.
 
 ## Log
 
-**Log** mengganti daftar langkah dengan catatan tiap langkah: waktu, hasil, lama, dan untuk yang gagal juga sasaran, isi, halaman, dan
+Tiap tugas punya log sendiri; yang tampil mengikuti tugas yang sedang berjalan atau yang dipilih. Selama tugas berjalan, akun dan tugas lain tetap bisa dibuka untuk dilihat. **Log** mengganti daftar langkah dengan catatan tiap langkah: waktu, hasil, lama, dan untuk yang gagal juga sasaran, isi, halaman, dan
 gambar layar. Tersimpan di `data/log.jsonl` (1000 catatan terakhir); gambarnya di `data/gagal`.
 
 ## Isi dari Rupa Studio
