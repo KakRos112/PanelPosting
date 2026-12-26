@@ -1,0 +1,31 @@
+[package]
+name = "panel-posting"
+version = "0.1.0"
+edition = "2021"
+description = "Panel posting: mengendalikan Chrome lewat CDP dengan folder data sendiri per akun"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+# `cargo build` biasa menanam tampilan ke dalam exe. `tauri dev` mematikan fitur ini supaya tampilan dibaca langsung dari folder `ui`.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["json"] }
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+roxmltree = "0.20"
+arboard = { version = "3", default-features = false }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+opt-level = "s"
+strip = true
+codegen-units = 16

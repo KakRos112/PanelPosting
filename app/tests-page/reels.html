@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- Tiruan alur unggah Reels Facebook untuk uji otomatis. -->
+<meta charset="utf-8"><title>Tiruan Reels</title>
+<style>body{font:16px sans-serif;margin:20px} [role=button]{display:inline-block;padding:10px;background:#ddd;margin:5px;cursor:pointer} [hidden]{display:none!important}
+[contenteditable]{border:1px solid;min-height:60px;width:400px} #cover{position:fixed;inset:0;background:#0008} .far{height:1500px}</style>
+<div aria-label="Reel" role="button" id="reel"><span>Reel</span></div>
+<div id="one" hidden><div role="button" id="up"><div><span>Upload</span></div></div><p id="check" hidden><span>Checking for copyrighted content</span></p>
+<div role="button" id="n1" aria-disabled="true"><span>Next</span></div></div>
+<div id="two" hidden><div role="button" id="n2"><span>Next</span></div></div>
+<div id="three" hidden><div class="far"></div>
+<div aria-label="Describe your reel..." contenteditable="true" id="cap"></div>
+<div role="button" id="edit"><span>Edit button</span></div><div id="dialog" hidden><label>Label <input id="label" maxlength="30"></label></div>
+<div role="button" id="post"><span>Post</span></div></div>
+<p id="done" hidden>Your reel is being processed</p>
+<div id="cover" hidden></div>
+<script>
+const $=(i)=>document.getElementById(i);window.log=[];window.trusted=true;
+addEventListener('click',(e)=>{if(!e.isTrusted)trusted=false},true);
+$('reel').onclick=()=>{ $('cover').hidden=false; setTimeout(()=>{$('cover').hidden=true},600); $('one').hidden=false };
+$('up').onclick=()=>{const f=document.createElement('input');f.type='file';f.accept='video/*';f.onchange=()=>{log.push(f.files[0].name+':'+f.files[0].size);setTimeout(()=>{$('check').hidden=false},500);setTimeout(()=>$('n1').removeAttribute('aria-disabled'),1200)};f.click()};
+$('n1').onclick=()=>{if($('n1').getAttribute('aria-disabled'))log.push('TERLALU CEPAT');else{$('one').hidden=true;$('two').hidden=false}};
+$('n2').onclick=()=>{$('two').hidden=true;$('three').hidden=false};
+$('edit').onclick=()=>{$('dialog').hidden=false};
+$('post').onclick=()=>{log.push('TERBIT');if(!window.stuck)setTimeout(()=>{$('three').remove();$('done').hidden=false},700)};
+</script>

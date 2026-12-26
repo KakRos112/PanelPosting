@@ -1,0 +1,9 @@
+app/target/
+app/gen/
+dev/target/
+dev/node_modules/
+# Cookies, login, akun, dan isi posting. Jangan pernah dimasukkan ke repo.
+data/
+data-dev/
+*.exe
+tools/scrcpy/*.dll

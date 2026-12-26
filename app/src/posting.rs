@@ -1,0 +1,364 @@
+//! Antrean posting: isi yang dikunci saat dibuat, jadwal, dan status. Tidak menyentuh Chrome.
+
+use crate::store::{id, sections, Content, Data, Task};
+use crate::template;
+use serde::{Deserialize, Serialize};
+
+/// Jadwal yang terlewat lebih lama dari ini (PC atau panel mati) menunggu keputusan pengguna, supaya tidak terposting beruntun.
+const LATE: u64 = 5 * 60_000;
+const MINUTE: u64 = 60_000;
+
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    #[default]
+    Waiting,
+    /// Langkah sebelum Publish sedang berjalan
+    Running,
+    /// Tombol Publish sudah atau sedang ditekan, hasilnya belum diketahui
+    Publishing,
+    Posted,
+    /// Pasti belum terposting
+    Failed,
+    /// Mungkin sudah terposting. Tidak pernah diulang otomatis.
+    Check,
+    Missed,
+}
+use Status::*;
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct Posting {
+    pub id: String,
+    pub account: String,
+    pub task: String,
+    pub video: String,
+    pub content: Content,
+    /// Judul produk, dipakai untuk mencarinya di TikTok
+    pub title: String,
+    pub button: String,
+    pub status: Status,
+    /// Jadwal, milidetik sejak 1970
+    pub time: u64,
+    /// Waktu selesai
+    pub done: u64,
+    pub note: String,
+    pub shot: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct Target {
+    pub account: String,
+    pub task: String,
+}
+
+#[derive(Deserialize)]
+pub struct New {
+    pub videos: Vec<String>,
+    pub targets: Vec<Target>,
+    /// Subfolder konten; tujuannya diingat untuk folder ini. Kosong bila videonya dari beberapa folder.
+    pub group: Option<String>,
+    /// Kosong berarti sekarang
+    pub time: Option<u64>,
+    /// Jeda acak antar video, menit
+    pub gap: [u32; 2],
+    /// Buat juga untuk tujuan yang sudah pernah menerima video itu
+    pub again: bool,
+}
+
+/// Tugas yang bisa memposting: tepat satu langkah Publikasikan, tanpa Berhenti di depannya, semua sasaran terisi.
+pub fn check(task: &Task) -> Result<(), String> {
+    let steps: Vec<_> = task.steps.iter().filter(|s| !s.off && s.action != "note").collect();
+    let publish: Vec<usize> = (0..steps.len()).filter(|&i| steps[i].action == "publish").collect();
+    let &[at] = publish.as_slice() else {
+        return Err(if publish.is_empty() {
+            format!("Tugas \"{}\" belum punya langkah Publikasikan. Ubah aksi langkah Berhenti menjadi Publikasikan, lalu pilih tombol Post di Chrome.", task.name)
+        } else {
+            format!("Tugas \"{}\" punya lebih dari satu langkah Publikasikan.", task.name)
+        });
+    };
+    let ends = sections(&task.steps)?;
+    if task.steps.iter().position(|s| s.id == steps[at].id && s.action == "publish").is_some_and(|i| ends.iter().any(|(a, b)| (*a..*b).contains(&i))) {
+        return Err("Langkah Publikasikan tidak boleh berada di dalam bagian \"Bila muncul\".".into());
+    }
+    let phone = !task.kind.is_empty();
+    // Di HP, Berhenti yang punya sasaran hanya berhenti bila sasarannya muncul.
+    if let Some(step) = steps[..at].iter().find(|s| s.action == "halt" && !(phone && !s.target.trim().is_empty())) {
+        return Err(format!("Langkah \"{}\" menghentikan tugas sebelum Publikasikan. Matikan atau hapus dulu.", step.label));
+    }
+    let needs: &[&str] = if phone { &["click", "wait", "publish", "if"] } else { &["click", "type", "upload", "wait", "publish"] };
+    match steps.iter().find(|s| needs.contains(&s.action.as_str()) && s.target.trim().is_empty()) {
+        Some(step) => Err(format!("Sasaran langkah \"{}\" belum dipilih.", step.label)),
+        None => Ok(()),
+    }
+}
+
+fn name(path: &str) -> String {
+    std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+fn names(list: &[&String]) -> String {
+    let more = if list.len() > 3 { format!(" dan {} lainnya", list.len() - 3) } else { String::new() };
+    format!("{}{more}", list.iter().take(3).map(|v| name(v)).collect::<Vec<_>>().join(", "))
+}
+
+/// Buat posting untuk tiap video ke tiap tujuan. Yang sudah ada di suatu tujuan dilewati, kecuali `again`.
+pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
+    if new.videos.is_empty() {
+        return Err("Pilih video dulu.".into());
+    }
+    if new.targets.is_empty() {
+        return Err("Centang minimal satu tujuan.".into());
+    }
+    let [low, high] = new.gap;
+    if new.videos.len() > 1 && (low < 1 || high < low || high > 1440) {
+        return Err("Jeda harus 1 sampai 1440 menit, dan angka kedua tidak boleh lebih kecil.".into());
+    }
+    let mut time = new.time.unwrap_or(now);
+    if time + MINUTE < now {
+        return Err("Jam itu sudah lewat.".into());
+    }
+    let gone: Vec<&String> = new.videos.iter().filter(|v| !std::path::Path::new(v).is_file()).collect();
+    if !gone.is_empty() {
+        return Err(format!("File tidak ditemukan: {}", names(&gone)));
+    }
+    let empty: Vec<&String> = new.videos.iter().filter(|v| data.content(v).caption.trim().is_empty()).collect();
+    if !empty.is_empty() {
+        return Err(format!("Belum ada caption: {}", names(&empty)));
+    }
+    let mut accounts = Vec::new();
+    for target in &new.targets {
+        let account = data.accounts.iter().find(|a| a.id == target.account).cloned().ok_or("Akun tidak ditemukan.")?;
+        let task = data.task(&target.task)?;
+        if task.kind != account.kind {
+            return Err(format!("Tugas \"{}\" bukan untuk {}.", task.name, account.name));
+        }
+        check(task).map_err(|e| format!("{}: {e}", account.name))?;
+        let loose: Vec<&String> = new.videos.iter().filter(|v| data.title(v).trim().is_empty()).collect();
+        if account.kind == "tiktok" && !loose.is_empty() {
+            return Err(format!("Belum dipasang ke produk di Rupa Studio, jadi produknya tidak bisa dicari di TikTok: {}", names(&loose)));
+        }
+        let bare: Vec<&String> = new.videos.iter().filter(|v| data.title(v).trim().is_empty() || data.content(v).link.trim().is_empty()).collect();
+        if account.kind == "shopee" && !bare.is_empty() {
+            return Err(format!("Belum ada produk atau link afiliasinya, jadi tidak bisa ditautkan di Shopee: {}", names(&bare)));
+        }
+        accounts.push(account);
+    }
+    let pattern = template::choices(&data.draft.button);
+    let before = data.postings.len();
+    for video in &new.videos {
+        let start = data.postings.len();
+        for (target, account) in new.targets.iter().zip(&accounts) {
+            let twice = data.postings.iter().any(|p| p.video == *video && p.account == account.id && !matches!(p.status, Failed | Missed));
+            if twice && !new.again {
+                continue;
+            }
+            let used = data.used.entry(account.id.clone()).or_default();
+            let button = template::fill(&pattern, &template::Vars::new(), used)?;
+            if account.kind == "tiktok" && button.chars().count() > crate::phone::CART {
+                return Err(format!("Teks keranjang TikTok paling banyak {} karakter: {button}", crate::phone::CART));
+            }
+            if template::has_choice(&pattern) {
+                used.retain(|t| *t != button);
+                used.push(button.clone());
+            }
+            let (content, title) = (data.content(video), data.title(video));
+            data.postings.push(Posting { id: id(), account: account.id.clone(), task: target.task.clone(), video: video.clone(), content, title, button, time, ..Default::default() });
+        }
+        if data.postings.len() > start {
+            let span = (high.saturating_sub(low) as u64 * MINUTE) as usize;
+            time += low as u64 * MINUTE + template::random(span + 1) as u64;
+        }
+    }
+    if data.postings.len() == before {
+        return Err("Sudah diposting atau dijadwalkan ke semua tujuan yang dicentang.".into());
+    }
+    data.gap = new.gap;
+    if let Some(group) = new.group {
+        data.targets.insert(group, new.targets);
+    }
+    Ok(())
+}
+
+/// Tindakan pengguna atas satu posting. Yang mungkin sudah terposting harus ditandai dulu, tidak bisa langsung diulang.
+pub fn act(data: &mut Data, id: &str, action: &str, time: Option<u64>, now: u64) -> Result<(), String> {
+    let at = data.postings.iter().position(|p| p.id == id).ok_or("Posting tidak ditemukan.")?;
+    let item = &mut data.postings[at];
+    match (action, item.status) {
+        (_, Running | Publishing) => return Err("Posting ini sedang berjalan.".into()),
+        ("delete", _) => {
+            data.postings.remove(at);
+        }
+        ("time", Waiting | Missed | Failed) => {
+            let time = time.filter(|t| t + MINUTE >= now).ok_or("Jam itu sudah lewat.")?;
+            *item = Posting { status: Waiting, time, done: 0, note: String::new(), shot: String::new(), ..item.clone() };
+        }
+        ("posted", Check) => (item.status, item.note) = (Posted, "Ditandai berhasil olehmu.".into()),
+        ("failed", Check) => (item.status, item.note) = (Failed, "Ditandai gagal olehmu.".into()),
+        _ => return Err("Tindakan ini tidak berlaku untuk status sekarang.".into()),
+    }
+    Ok(())
+}
+
+/// Sisa pekerjaan dari aplikasi yang ditutup di tengah jalan. Hasilnya true bila ada yang berubah.
+pub fn recover(data: &mut Data, now: u64) -> bool {
+    let mut any = false;
+    for item in &mut data.postings {
+        let (status, note) = match item.status {
+            Running => (Failed, "Panel tertutup sebelum Publish ditekan."),
+            Publishing => (Check, "Panel tertutup saat Publish ditekan. Periksa hasilnya."),
+            _ => continue,
+        };
+        (item.status, item.note, item.done, any) = (status, note.into(), now, true);
+    }
+    any
+}
+
+/// Dipanggil saat aplikasi baru dibuka atau PC baru bangun.
+pub fn miss(data: &mut Data, now: u64) -> bool {
+    let mut any = false;
+    for item in data.postings.iter_mut().filter(|p| p.status == Waiting && p.time + LATE < now) {
+        (item.status, item.note, any) = (Missed, "Panel atau PC mati saat jamnya tiba.".into(), true);
+    }
+    any
+}
+
+pub fn due(data: &Data, now: u64) -> Option<&Posting> {
+    data.postings.iter().filter(|p| p.status == Waiting && p.time <= now).min_by_key(|p| p.time)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Account, Step};
+
+    const NOW: u64 = 1_800_000_000_000;
+
+    fn step(action: &str) -> Step {
+        Step { action: action.into(), label: action.into(), target: "//a".into(), ..Default::default() }
+    }
+
+    fn data(video: &str) -> Data {
+        let mut data = Data::default();
+        data.accounts = vec![Account { id: "a".into(), ..Default::default() }];
+        data.tasks = vec![Task { id: "t".into(), steps: vec![step("click"), step("publish")], ..Default::default() }];
+        data.draft.button = "A|B|C".into();
+        data.contents.insert(video.into(), Content { caption: "isi".into(), ..Default::default() });
+        data
+    }
+
+    fn new(videos: &[&str], again: bool) -> New {
+        New { videos: videos.iter().map(|v| v.to_string()).collect(), targets: vec![Target { account: "a".into(), task: "t".into() }], group: None, time: Some(NOW), gap: [20, 40], again }
+    }
+
+    fn video() -> String {
+        std::env::current_exe().unwrap().display().to_string()
+    }
+
+    #[test]
+    fn only_tasks_that_really_publish_are_accepted() {
+        let task = |steps: Vec<Step>| check(&Task { steps, ..Default::default() });
+        assert!(task(vec![step("click"), step("publish"), step("halt")]).is_ok());
+        assert!(task(vec![step("click")]).unwrap_err().contains("belum punya"));
+        assert!(task(vec![step("publish"), step("publish")]).is_err());
+        assert!(task(vec![step("halt"), step("publish")]).unwrap_err().contains("menghentikan"));
+        assert!(task(vec![Step { off: true, ..step("halt") }, step("publish")]).is_ok());
+        assert!(task(vec![Step { target: " ".into(), ..step("publish") }]).unwrap_err().contains("Sasaran"));
+    }
+
+    #[test]
+    fn phone_tasks_have_their_own_rules() {
+        let task = |steps: Vec<Step>| check(&Task { kind: "tiktok".into(), steps, ..Default::default() });
+        let id = |id: &str, step: Step| Step { id: id.into(), ..step };
+        assert!(task(vec![step("halt"), step("publish")]).is_ok(), "berhenti bersyarat");
+        assert!(task(vec![Step { target: "".into(), ..step("halt") }, step("publish")]).is_err());
+        assert!(task(vec![Step { target: "".into(), ..step("type") }, step("publish")]).is_ok());
+        assert!(task(vec![id("a", step("if")), id("b", step("publish")), id("c", step("endif"))]).unwrap_err().contains("di dalam"));
+        assert!(task(vec![step("if"), step("publish")]).is_err());
+    }
+
+    #[test]
+    fn tiktok_needs_a_product_and_the_right_task() {
+        let video = video();
+        let mut d = data(&video);
+        d.accounts[0].kind = "tiktok".into();
+        assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("bukan untuk"));
+        d.tasks[0].kind = "tiktok".into();
+        assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("Belum dipasang"));
+        d.rupa.insert(crate::rupa::key(&video), crate::rupa::Product { title: "Rok".into(), ..Default::default() });
+        d.draft.button = "x".repeat(31);
+        assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("30"));
+        d.draft.button = "A".into();
+        add(&mut d, new(&[&video], false), NOW).unwrap();
+        assert_eq!(d.postings[0].title, "Rok");
+    }
+
+    #[test]
+    fn shopee_needs_the_affiliate_link() {
+        let video = video();
+        let mut d = data(&video);
+        (d.accounts[0].kind, d.tasks[0].kind) = ("shopee".into(), "shopee".into());
+        d.rupa.insert(crate::rupa::key(&video), crate::rupa::Product { title: "Rok".into(), ..Default::default() });
+        assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("link"));
+        d.contents.get_mut(&video).unwrap().link = "https://s.shopee.co.id/a".into();
+        add(&mut d, new(&[&video], false), NOW).unwrap();
+    }
+
+    #[test]
+    fn one_video_goes_to_every_ticked_target_once() {
+        let video = video();
+        let mut d = data(&video);
+        d.accounts.push(Account { id: "b".into(), ..Default::default() });
+        add(&mut d, new(&[&video], false), NOW).unwrap();
+        let both = || New { targets: ["a", "b"].map(|a| Target { account: a.into(), task: "t".into() }).into(), group: Some("risa".into()), ..new(&[&video], false) };
+        add(&mut d, both(), NOW).unwrap();
+        assert_eq!(d.postings.iter().map(|p| p.account.as_str()).collect::<Vec<_>>(), ["a", "b"], "yang sudah ada dilewati");
+        assert_eq!(d.targets["risa"].len(), 2);
+        assert!(add(&mut d, both(), NOW).unwrap_err().contains("Sudah"));
+        add(&mut d, New { again: true, ..both() }, NOW).unwrap();
+        assert_eq!((d.postings.len(), d.postings[2].time == d.postings[3].time), (4, true));
+        assert!(add(&mut d, New { targets: vec![], ..both() }, NOW).is_err());
+    }
+
+    #[test]
+    fn batches_are_spaced_and_content_is_frozen() {
+        let video = video();
+        let mut d = data(&video);
+        add(&mut d, new(&[&video, &video, &video], true), NOW).unwrap();
+        for pair in d.postings.windows(2) {
+            assert!((20 * MINUTE..=40 * MINUTE).contains(&(pair[1].time - pair[0].time)));
+        }
+        let texts: std::collections::BTreeSet<_> = d.postings.iter().map(|p| p.button.clone()).collect();
+        assert_eq!(texts.len(), 3, "teks tombol tidak berulang");
+        d.set_content(video.clone(), Content { caption: "baru".into(), ..Default::default() });
+        assert_eq!(d.postings[0].content.caption, "isi");
+        assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("Sudah"));
+        assert!(add(&mut d, new(&[&video], true), NOW).is_ok());
+        assert!(add(&mut d, New { time: Some(NOW - 10 * MINUTE), ..new(&[&video], true) }, NOW).is_err());
+        assert!(add(&mut d, new(&["D:\\tidak-ada.mp4"], true), NOW).unwrap_err().contains("tidak ditemukan"));
+    }
+
+    #[test]
+    fn unclear_results_are_never_repeated_by_themselves() {
+        let video = video();
+        let mut d = data(&video);
+        add(&mut d, new(&[&video, &video, &video], true), NOW).unwrap();
+        d.postings[0].status = Publishing;
+        d.postings[1].status = Running;
+        assert!(recover(&mut d, NOW));
+        assert_eq!((d.postings[0].status, d.postings[1].status), (Check, Failed));
+        let late = d.postings[2].time + LATE + 1;
+        assert!(due(&d, late).is_some());
+        assert!(miss(&mut d, late) && due(&d, late).is_none());
+
+        let ids: Vec<String> = d.postings.iter().map(|p| p.id.clone()).collect();
+        assert!(act(&mut d, &ids[0], "time", Some(late), late).is_err(), "Perlu dicek tidak bisa langsung diulang");
+        act(&mut d, &ids[0], "failed", None, late).unwrap();
+        act(&mut d, &ids[0], "time", Some(late), late).unwrap();
+        assert_eq!(due(&d, late).unwrap().id, ids[0]);
+        d.postings[0].status = Posted;
+        assert!(act(&mut d, &ids[0], "time", Some(late), late).is_err());
+        d.postings[1].status = Publishing;
+        assert!(act(&mut d, &ids[1], "delete", None, late).is_err());
+    }
+}

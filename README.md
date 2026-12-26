@@ -1,0 +1,133 @@
+# Panel Posting
+
+Aplikasi Windows untuk mengunggah Reels ke fanspage lewat Google Chrome yang terinstal, tanpa ekstensi.
+Tombol Publish hanya ditekan oleh langkah **Publikasikan**, dan hanya untuk posting dari antrean. **Jalankan** dan **Coba** selalu berhenti sebelumnya.
+
+## Memasang dari kode sumber
+
+Perlu Windows 10/11, Google Chrome, [Rust](https://rustup.rs), dan Node.js (hanya untuk mode dev).
+
+1. Untuk TikTok dan Shopee, unduh `scrcpy-win64` 5.2 dari [rilis scrcpy](https://github.com/Genymobile/scrcpy/releases), lalu salin
+   `adb.exe`, `AdbWinApi.dll`, dan `AdbWinUsbApi.dll` ke `tools/scrcpy`. Tidak perlu bila hanya memakai Facebook.
+2. Jalankan `Bangun.bat`. Hasilnya `Panel Posting.exe` di folder ini.
+3. Langkah siap pakai ada di `tugas/semua-tugas.json`: menu titik tiga di samping nama tugas, lalu **Impor tugas**.
+   Nama tombol bergantung pada bahasa dan versi aplikasinya, jadi mungkin perlu disesuaikan.
+
+## Memakai
+
+1. Buka `Panel Posting.exe`, lalu klik **Buka Chrome**.
+2. Login Facebook di jendela itu, atau klik **Impor cookies**. Cukup sekali per akun.
+3. Klik **Ubah akun** bila alamat fanspage perlu diganti.
+4. Klik video di galeri tengah. Ikon putar di kartunya memutar video di tempat; caption, link, dan hashtag terisi
+   otomatis dari produk Rupa Studio yang memakai video itu.
+5. Pilih **Tugas** di kanan, lalu klik **Jalankan**.
+6. Langkah yang belum punya sasaran ditandai kuning. Pilih langkahnya, klik **Pilih di Chrome**, lalu klik elemennya. Cukup sekali.
+
+## Menyusun tugas
+
+- **Kelola** membuat, mengganti nama, menduplikat, dan menghapus tugas.
+- Di tiap baris, ikon putar mencoba langkah itu saja. Klik kanan lalu **Jalankan dari sini** menjalankan sampai selesai. Lebar kolom diatur dengan menyeret garis batasnya.
+- Klik langkah untuk mengubahnya di bawah daftar. Seret untuk memindahkan, Escape membatalkan.
+- **Ekspor** dan **Impor** di menu titik tiga memindahkan tugas lewat file JSON, misalnya dari mode dev ke live. Isinya hanya langkah; akun, caption, dan jadwal tidak ikut. Impor selalu menambah tugas baru dan tidak menimpa yang ada.
+- Klik kanan untuk menyalin, menempel (juga ke tugas lain), mematikan, atau menghapus.
+- Keyboard: panah atas/bawah, Alt+panah memindahkan, Ctrl+C, Ctrl+V, Ctrl+D, Delete.
+- Ikon panah melengkung mengurungkan dan mengulangi perubahan langkah (Ctrl+Z, Ctrl+Y). Riwayatnya hilang saat aplikasi ditutup.
+- Ikon gembok mengunci langkah tugas ini. Tugas terkunci tetap bisa dijalankan, tetapi tidak bisa diubah atau dihapus.
+- Ikon mata di baris langkah menandai elemen sasarannya di Chrome selama 4 detik, tanpa mengkliknya.
+- Isian detik (Jeda dan Batas menunggu): panah atas/bawah mengubah 0.1 detik, dengan Shift 1 detik.
+- **Pemisah** hanya penanda kelompok dan tidak dijalankan.
+
+## Tanpa jendela Chrome
+
+Ikon mata di samping Jalankan menyembunyikan jendela Chrome, juga saat tugas sedang berjalan. Ini bukan mode headless: jendelanya
+dipindah ke luar layar dan dilepas dari taskbar, jadi halamannya tetap ada dan bisa dilihat lagi dengan **Buka Chrome**.
+**Pilih di Chrome** dan **Impor cookies** selalu menampilkan jendelanya.
+
+## Posting dan jadwal
+
+1. Tugasnya harus punya satu langkah **Publikasikan** dengan sasaran tombol Post, tanpa langkah Berhenti di depannya.
+2. Centang video di tab **Konten**, klik **Posting sekarang** atau **Jadwalkan**, lalu centang akun tujuannya. Video berikutnya menyusul dengan jeda acak.
+   Satu video ke dua tujuan menjadi dua baris, jadi kegagalan di satu tempat tidak mengulang yang lain. Pilihan tujuan diingat per subfolder konten.
+3. Caption, link, hashtag, dan teks tombol dikunci saat itu. Hasilnya ada di tab **Posting**.
+
+- **Terposting**: Publish ditekan dan jendela pembuat Reel tertutup, atau teks tanda berhasil di langkahnya muncul.
+- **Gagal**: berhenti sebelum Publish ditekan, jadi aman dicoba lagi.
+- **Perlu dicek**: Publish sudah ditekan tetapi hasilnya tidak jelas. Tidak pernah diulang otomatis; tandai dulu berhasil atau gagal.
+- **Terlewat**: panel atau PC mati saat jamnya tiba lebih dari 5 menit. Menunggu keputusanmu.
+
+Jadwal hanya berjalan selama panel terbuka atau di tray dan PC tidak tidur.
+
+## Tray dan mode ringkas
+
+- **Ke tray** menyembunyikan panel ke ikon di dekat jam. Jendelanya ditutup supaya memori WebView2 dilepas; tugas yang sedang
+  berjalan tetap jalan. Klik ikonnya untuk membuka lagi di tempat semula. Minimize biasa tetap ke taskbar.
+- Tombol X atau **Keluar** di menu tray menutup aplikasi dan menghentikan tugas.
+- **Ringkas** menyisakan daftar tugas di jendela kecil yang selalu di atas. **Perluas** mengembalikannya.
+
+## Log
+
+**Log** mengganti daftar langkah dengan catatan tiap langkah: waktu, hasil, lama, dan untuk yang gagal juga sasaran, isi, halaman, dan
+gambar layar. Tersimpan di `data/log.jsonl` (1000 catatan terakhir); gambarnya di `data/gagal`.
+
+## Isi dari Rupa Studio
+
+Panel membaca `http://127.0.0.1:3211/api/shopee/products` tiap 30 detik dan saat jendelanya aktif, lalu mencocokkan lokasi video.
+Rupa Studio harus memakai folder video yang sama. Data terakhir tetap dipakai saat Rupa Studio mati. Isi yang diubah di panel
+didahulukan sampai **Pakai lagi dari Rupa Studio** diklik. Panel tidak mengubah apa pun di Rupa Studio.
+
+## Data
+
+- `data/chrome/<id akun>`: cookies dan login, satu folder per akun. Jangan dibagikan atau ditaruh di penyimpanan awan.
+- `data/state.json`: akun, isi posting tiap video, tugas, dan teks tombol yang sudah dipakai. Teks cookies tidak disimpan di sini.
+- `PANEL_DATA` mengganti folder data saat pengujian.
+
+Selama Chrome akun terbuka, port kontrolnya terbuka di 127.0.0.1. Program lain di PC ini bisa memakainya, jadi tutup Chrome
+lewat panel bila sudah selesai.
+
+## TikTok di HP
+
+Tambah akun, pilih **TikTok di HP (USB)**, pilih HP-nya, lalu klik **Ambil dari HP** untuk mengisi username. Sebelum posting atau **Jalankan**, panel membuka profil TikTok dan berhenti bila yang login akun lain. USB debugging dan USB debugging (Security settings) harus aktif.
+
+- Galeri, caption, dan jadwal sama dengan Facebook. Link dibuang dan "link di bawah" menjadi "keranjang kuning". Produknya dicari di TikTok dengan judul dari Rupa Studio.
+- Tab **Layar HP** menampilkan layar secara langsung dan bisa diklik, digeser, serta diketik. Layar hanya dikirim selama tab itu terbuka, dan hanya bisa dilihat saat tugas berjalan.
+- **Pilih di HP** membekukan layar itu; klik elemennya di gambar. HP tidak ikut terketuk. Escape membatalkan.
+- **Bila muncul** sampai **Akhir bagian** hanya dijalankan bila sasarannya tampil. Isi langkah "Tulis judul lagu" dan titik "Pakai lagu di baris 2" menentukan lagu pengganti.
+- Terposting berarti Posting sudah ditekan dan TikTok kembali ke halaman utama. TikTok menyelesaikan unggahannya sendiri, jadi biarkan HP menyala.
+- HP yang terkunci dengan PIN tidak bisa dibuka dari PC, jadi posting terjadwal akan gagal dengan aman.
+- Salinan video ada di `DCIM/PanelPosting` dan dihapus dari HP setelah 3 hari.
+- `app/src/phone.rs` menjalankan langkahnya; `adb.rs`, `screen.rs`, `mirror.rs`, dan `ui/mirror.js` berasal dari Remot HP. `tools/scrcpy` berisi ADB dan scrcpy-server 5.2 dan harus ikut di samping exe.
+
+## Shopee Video di HP
+
+Tambah akun, pilih **Shopee Video di HP (USB)**, lalu klik **Ambil dari HP**. Caranya sama dengan TikTok, dengan perbedaan ini:
+
+- Shopee tidak menerima video langsung dari panel, jadi video dikirim ke galeri dan yang terbaru dipilih dari sana.
+- Produk ditautkan lewat **Import Link** dari link afiliasi. Video tanpa link atau produk ditolak masuk daftar posting.
+- Batas caption Shopee 150 karakter termasuk hashtag. `{{caption_pendek}}` memotong caption per kalimat dan mempertahankan hashtag.
+- "Link di bawah" menjadi "produk di video ini".
+- Beberapa langkah mengetuk titik layar (persen), karena umpan video Shopee tidak selalu terbaca. Di HP dengan ukuran layar lain, sesuaikan titiknya.
+
+## Mode terang dan gelap
+
+Ikon matahari atau bulan di kanan atas. Sebelum pernah diklik, panel mengikuti tema Windows.
+
+## Mode dev
+
+`Dev.bat` membuka panel kedua berjudul **Panel Posting DEV**. Perubahan di `app/ui` langsung terlihat; perubahan di `app/src`
+dikompilasi lalu panelnya terbuka lagi sendiri. Tutup jendela panel dev atau jendela hitamnya untuk berhenti.
+
+- Datanya di `data-dev`, disalin sekali dari `data` tanpa jadwal yang menunggu. Hapus folder itu untuk menyalin ulang.
+- Profil Chrome-nya juga terpisah, jadi perlu login sendiri. Posting ke Facebook dimatikan di mode dev.
+- `Bangun.bat` menerapkan hasilnya ke `Panel Posting.exe`. Tutup panel aslinya dulu.
+
+## Teknis
+
+- Gambar kecil galeri dibuat sekali dari tiap video dan disimpan di cache WebView. Hanya video yang diputar yang dimuat.
+- `app/src/posting.rs` berisi aturan antrean dan status; penjadwalnya `schedule` di `main.rs`.
+- `app/src/share.rs` mengekspor dan mengimpor tugas.
+- `app/src/view.rs` mengatur jendela panel, mode ringkas, dan tray.
+- `app/src/window.rs` menyembunyikan jendela Chrome lewat Win32.
+- Tauri 2 + Rust. Kendali Chrome lewat CDP di `app/src/cdp.rs`, langkah di `app/src/runner.rs`.
+- Ikon: Phosphor Icons 2.1.1 gaya Fill (MIT), disimpan di `app/ui/icons` sehingga jalan tanpa internet.
+- `app/src/page/dom.js` dan `locator.js` disalin dari ekstensi FB Autofill.
+- Bangun dengan `Bangun.bat`. Tes: `cargo test` di `app`, memakai Chrome tanpa jendela dan halaman tiruan lokal.

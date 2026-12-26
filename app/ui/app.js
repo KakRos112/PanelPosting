@@ -1,0 +1,1901 @@
+import { createMirror } from './mirror.js';
+
+const { invoke, convertFileSrc } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const $ = (id) => document.getElementById(id);
+
+const ACTIONS = {
+  open: ['Buka halaman', false, 'Alamat'],
+  click: ['Klik', true, ''],
+  type: ['Isi teks', true, 'Teks'],
+  upload: ['Unggah file', true, 'Lokasi file'],
+  wait: ['Tunggu muncul', true, ''],
+  key: ['Tekan tombol', false, 'Enter, Escape, Tab, ArrowDown, ArrowUp'],
+  delay: ['Jeda', false, 'Detik'],
+  publish: ['Publikasikan', true, 'Teks tanda berhasil (boleh kosong)'],
+  halt: ['Berhenti', false, 'Pesan'],
+  note: ['Pemisah', false, ''],
+};
+const BY = { xpath: 'XPath', text: 'Teks persis', contains: 'Mengandung teks', css: 'CSS' };
+/** Langkah untuk aplikasi di HP. Unsur kedua: true butuh sasaran, 'boleh' berarti sasarannya boleh kosong. */
+const PHONE_ACTIONS = {
+  send: ['Kirim video ke HP', false, ''],
+  share: ['Bagikan ke aplikasi', false, ''],
+  app: ['Buka aplikasi', false, ''],
+  click: ['Ketuk', true, ''],
+  type: ['Isi teks', 'boleh', 'Teks'],
+  wait: ['Tunggu muncul', true, ''],
+  key: ['Tekan tombol', false, 'Enter, Tutup keyboard, Kembali, Beranda'],
+  scroll: ['Gulir', false, 'Bawah atau Atas'],
+  delay: ['Jeda', false, 'Detik'],
+  if: ['Bila muncul, jalankan bagian ini', true, ''],
+  endif: ['Akhir bagian', false, ''],
+  publish: ['Publikasikan', true, 'Teks tanda berhasil'],
+  halt: ['Berhenti', 'boleh', 'Pesan'],
+  note: ['Pemisah', false, ''],
+};
+const PHONE_BY = { text: 'Teks persis', contains: 'Mengandung teks', id: 'ID elemen', point: 'Titik di layar (persen)' };
+/** Nama dan ikon tiap jenis akun. */
+const PLATFORM = { '': ['Facebook Reels', 'facebook-logo'], tiktok: ['TikTok di HP', 'tiktok-logo', 'TikTok'], shopee: ['Shopee Video di HP', 'shopee', 'Shopee'] };
+const FIELDS = ['caption', 'link', 'hashtag', 'keyword'];
+const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question' };
+const ABOUT = {
+  open: 'Membuka alamat di Chrome.',
+  click: 'Menekan tombol atau elemen di layar.',
+  type: 'Mengganti isi kolom dengan teks.',
+  upload: 'Memilih file video untuk diunggah.',
+  wait: 'Menunggu sampai elemennya muncul.',
+  key: 'Menekan tombol keyboard.',
+  delay: 'Diam selama beberapa detik.',
+  publish: 'Menekan tombol Publish. Hanya jalan lewat Posting sekarang atau Jadwalkan.',
+  halt: 'Berhenti supaya sisanya kamu kerjakan sendiri. Bila punya sasaran, hanya berhenti saat sasarannya muncul.',
+  send: 'Menyalin video ke HP. Salinan yang sudah lebih dari 3 hari dihapus dari HP.',
+  share: 'Menyerahkan video itu langsung ke TikTok, tanpa memilih di galeri. Shopee tidak menyediakan jalur ini.',
+  app: 'Membuka aplikasi tujuan, TikTok atau Shopee.',
+  scroll: 'Menggeser layar HP.',
+  if: 'Langkah di bawahnya sampai Akhir bagian hanya dijalankan bila sasarannya muncul.',
+};
+const MARK = { run: 'circle-notch', ok: 'check-circle', skip: 'skip-forward', fail: 'x-circle', halt: 'hand-palm', stop: 'pause-circle', need: 'crosshair' };
+const RESULT = { need: 'Sasaran belum dipilih', run: 'Berjalan', ok: 'Berhasil', skip: 'Dilewati', fail: 'Gagal', halt: 'Berhenti', stop: 'Dihentikan' };
+
+let data;
+let busy = false;
+let running = false; // tugas sedang dijalankan, bukan pekerjaan Chrome lain
+let attached = false; // tugasnya dimulai sebelum jendela ini dibuka
+let selected = null; // id langkah yang dipilih
+let options = {}; // alternatif XPath hasil Pilih, per langkah
+let results = {};
+let videos = [];
+let clipboard = null;
+
+const task = () => data.tasks.find((t) => t.id === data.task);
+const steps = () => task().steps;
+const account = (id = data.current) => data.accounts.find((a) => a.id === id);
+/** Akun yang dipilih memakai HP, bukan Chrome. */
+const onPhone = (id) => !!account(id)?.kind;
+const acts = () => (onPhone() ? PHONE_ACTIONS : ACTIONS);
+const tasksOf = (id = data.current) => data.tasks.filter((t) => t.kind === account(id)?.kind);
+const DEVICE = () => (onPhone() ? 'HP' : 'Chrome');
+const at = () => steps().findIndex((s) => s.id === selected);
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+/** Phosphor Icons (MIT), disimpan di folder icons. Warnanya mengikuti teks. */
+function icon(name) {
+  const node = el('i', { className: 'icon', ariaHidden: 'true' });
+  node.style.setProperty('--icon', `url(/icons/${name}.svg)`);
+  return node;
+}
+const setIcon = (button, name) => button.querySelector('.icon').style.setProperty('--icon', `url(/icons/${name}.svg)`);
+document.querySelectorAll('[data-icon]').forEach((node) => node.prepend(icon(node.dataset.icon)));
+
+/** Nama dan guna tombol atau ikon, tampil di tooltip dan terbaca pembaca layar. */
+function hint(node, name, info = '') {
+  node.setAttribute('aria-label', name);
+  node.dataset.tip = info;
+  return node;
+}
+
+/** Sintaks tiap kolom, siap ditempel ke isi langkah. */
+document.querySelectorAll('[data-syntax]').forEach((node) => {
+  const text = node.dataset.syntax;
+  node.append(el('code', { textContent: text }));
+  copier(node, () => text);
+  hint(node, `Salin ${text}`, 'Tempel di kolom isi pada langkah. Saat dijalankan, diganti dengan isi kolom di atas untuk video yang diproses.');
+});
+copier(hint($('copyProfile'), 'Salin letak folder', 'Salin letak folder data Chrome akun ini.'), () => $('profilePath').textContent);
+copier(hint($('copyProgram'), 'Salin letak Chrome', 'Salin letak program Google Chrome yang dipakai panel.'), () => $('programPath').textContent);
+
+/** Tombol salin; ikonnya berubah menjadi centang sebentar bila berhasil. */
+function copier(node, read) {
+  node.append(icon('copy'));
+  let timer;
+  node.onclick = async () => {
+    const text = read();
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return notice(`${text} tidak bisa disalin.`, 'fail');
+    }
+    notice(`${text} disalin.`, 'ok');
+    node.classList.add('copied');
+    setIcon(node, 'check-circle');
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      node.classList.remove('copied');
+      setIcon(node, 'copy');
+    }, 1500);
+  };
+}
+
+/** Terang atau gelap. Sebelum dipilih, mengikuti Windows. */
+function showTheme() {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const now = document.documentElement.dataset.theme || (dark ? 'dark' : 'light');
+  setIcon($('theme'), now === 'dark' ? 'moon' : 'sun');
+  hint($('theme'), now === 'dark' ? 'Mode gelap' : 'Mode terang', `Klik untuk pindah ke mode ${now === 'dark' ? 'terang' : 'gelap'}.`);
+  return now;
+}
+$('theme').onclick = () => {
+  const next = showTheme() === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('tema', next);
+  showTheme();
+  invoke('set_theme', { dark: next === 'dark' });
+};
+if (document.documentElement.dataset.theme) invoke('set_theme', { dark: showTheme() === 'dark' });
+matchMedia('(prefers-color-scheme: dark)').onchange = showTheme;
+showTheme();
+
+let tipTimer;
+let tipFor = null;
+function showTip(target) {
+  const node = target?.closest?.('[data-tip]') || null;
+  if (node === tipFor) return;
+  tipFor = node;
+  clearTimeout(tipTimer);
+  $('tip').hidden = true;
+  if (!node) return;
+  tipTimer = setTimeout(() => {
+    if (!node.isConnected || !$('menu').hidden) return;
+    const box = $('tip');
+    // Dialog tampil di lapisan paling atas, jadi tooltip harus ikut berada di dalamnya.
+    (node.closest('dialog') || document.body).append(box);
+    box.firstElementChild.textContent = node.getAttribute('aria-label') || '';
+    box.lastElementChild.textContent = node.dataset.tip;
+    box.hidden = false;
+    const at = node.getBoundingClientRect();
+    const below = at.bottom + 6;
+    box.style.left = `${Math.max(6, Math.min(at.left + at.width / 2 - box.offsetWidth / 2, innerWidth - box.offsetWidth - 6))}px`;
+    box.style.top = `${below + box.offsetHeight < innerHeight ? below : Math.max(6, at.top - box.offsetHeight - 6)}px`;
+  }, 300);
+}
+document.addEventListener('pointerover', (event) => showTip(event.target));
+document.addEventListener('focusin', (event) => showTip(event.target.matches(':focus-visible') ? event.target : null));
+document.addEventListener('pointerdown', () => showTip(null), true);
+document.addEventListener('keydown', () => showTip(null), true);
+document.addEventListener('scroll', () => showTip(null), true);
+document.documentElement.addEventListener('pointerleave', () => showTip(null));
+
+function notice(text, state = '') {
+  $('notice').textContent = text;
+  $('notice').className = `notice ${state}`;
+}
+
+/** Satu pekerjaan Chrome dalam satu waktu; galat selalu tampil. */
+async function work(text, task, stoppable = false) {
+  if (busy) return;
+  setBusy(true, stoppable);
+  notice(text);
+  try {
+    await flush();
+    const done = await task();
+    notice(done || 'Selesai.', 'ok');
+  } catch (error) {
+    // Dihentikan sendiri bukan kegagalan.
+    notice(String(error), error === 'Dihentikan.' ? '' : 'fail');
+  } finally {
+    await settle();
+  }
+}
+async function settle() {
+  running = false;
+  setBusy(false);
+  await flush().catch((e) => notice(String(e), 'fail'));
+  data = await invoke('load');
+  render();
+  refresh();
+  showSample();
+  // Posting terjadwal bisa mulai tepat saat pekerjaan ini selesai.
+  const { job } = await invoke('session');
+  if (job.running) attach(job);
+}
+/** Ikuti tugas yang tidak dimulai dari jendela ini: dari jadwal, atau sebelum jendela dibuka lagi dari tray. */
+function attach(job) {
+  attached = running = true;
+  setBusy(true, true);
+  notice(job.title ? `Memposting ${job.title}…` : 'Berjalan…');
+}
+
+function setBusy(on, stoppable = false) {
+  busy = on;
+  document.querySelectorAll('header button:not(#theme), #task, #taskMenu, #lock').forEach((b) => (b.disabled = on));
+  $('stop').hidden = !(on && stoppable);
+  $('run').hidden = on && stoppable;
+  // Elemen yang sedang dipilih akan hilang bila jendelanya dibuang; tugas tidak.
+  $('tray').disabled = on && !running;
+  if (on) endStill();
+  drawScreen();
+  stepButtons();
+}
+
+// ---------- Simpan otomatis ----------
+let timer;
+let dirty = {};
+function later(kind) {
+  dirty[kind] = true;
+  clearTimeout(timer);
+  timer = setTimeout(() => flush().catch((e) => notice(String(e), 'fail')), 400);
+}
+async function flush() {
+  clearTimeout(timer);
+  const now = dirty;
+  dirty = {};
+  if (now.content) await invoke('save_content', { video: data.draft.video, content: content(), button: data.draft.button });
+  if (now.steps) await invoke('save_steps', { task: data.task, steps: steps() });
+}
+/** Simpan yang tertunda, jalankan perubahan, lalu tampilkan data terbaru. */
+async function change(command, args) {
+  await flush();
+  data = await invoke(command, args);
+}
+
+// ---------- Akun ----------
+async function refresh() {
+  if (busy) return;
+  try {
+    const now = await invoke('status');
+    if (busy) return;
+    if (now.phone) {
+      const { state, name, free } = now.phone;
+      // Kabel baru terpasang lagi: layarnya ikut disambung lagi.
+      if (state === 'siap' && !plugged && view.state === 'gagal') view.state = 'mati';
+      plugged = state === 'siap';
+      followScreen();
+      $('status').textContent = state === 'siap' ? `${name} tersambung, sisa ${(free / 1073741824).toFixed(1)} GB` : state === 'izin' ? 'Buka kunci HP, lalu terima popup izin USB debugging.' : 'HP belum tersambung. Periksa kabel USB.';
+      $('status').className = `status ${state === 'siap' ? 'ok' : 'warn'}`;
+      return;
+    }
+    $('status').textContent = !now.open ? 'Chrome tertutup' : now.user ? `Sudah login, ID ${now.user}` : 'Belum login. Login di Chrome atau impor cookies.';
+    $('status').className = `status ${now.open ? (now.user ? 'ok' : 'warn') : ''}`;
+    $('closeChrome').disabled = !now.open;
+  } catch (error) {
+    $('status').textContent = String(error);
+  }
+}
+
+async function showPaths(id) {
+  $('chromePaths').hidden = true;
+  if (!id) return;
+  try {
+    const now = await invoke('chrome_paths', { id });
+    $('profilePath').textContent = now.profile;
+    $('programPath').textContent = now.program || now.error;
+    $('copyProgram').disabled = !now.program;
+    $('openProfile').disabled = !now.made;
+    $('profileNote').textContent = now.made ? 'Login Facebook tersimpan di folder data ini. Jangan dibagikan ke orang lain.' : 'Folder data dibuat otomatis saat Chrome akun ini pertama kali dibuka.';
+    $('openProfile').onclick = () => invoke('open_profile', { id }).catch((error) => ($('accountDialog').querySelector('.error').textContent = String(error)));
+    $('chromePaths').hidden = false;
+  } catch (error) {
+    $('accountDialog').querySelector('.error').textContent = String(error);
+  }
+}
+
+async function showPhones(serial) {
+  const list = await invoke('phones').catch(() => []);
+  const ready = list.filter((p) => p.state === 'siap');
+  if (serial && !ready.some((p) => p.serial === serial)) ready.push({ serial, name: 'HP sebelumnya, sedang tidak tersambung' });
+  $('accountPhone').replaceChildren(...(ready.length ? ready.map((p) => el('option', { value: p.serial, textContent: `${p.name} (${p.serial})`, selected: p.serial === serial })) : [el('option', { value: '', textContent: 'Tidak ada HP yang tersambung' })]));
+}
+
+function askAccount(account) {
+  const dialog = $('accountDialog');
+  const phone = !!account.kind;
+  dialog.querySelector('h2').textContent = phone ? PLATFORM[account.kind][0] : 'Akun Facebook';
+  $('pageLabel').firstElementChild.textContent = phone ? `Username ${PLATFORM[account.kind][2]}` : 'Alamat fanspage';
+  $('accountPage').placeholder = phone ? '@namaakun' : 'https://www.facebook.com/…';
+  $('phoneLabel').hidden = !phone;
+  $('readUser').onclick = () => readUser(account.kind);
+  if (phone) showPhones(account.serial);
+  $('accountName').value = account.name;
+  $('accountPage').value = account.page;
+  showPaths(phone ? '' : account.id);
+  submit(dialog, async () => {
+    data = await invoke('save_account', { account: { ...account, name: $('accountName').value.trim(), page: $('accountPage').value.trim(), serial: phone ? $('accountPhone').value : '' } });
+    selected = null;
+    results = {};
+    render();
+    showDetail();
+    showGallery();
+    refresh();
+    showSample();
+  });
+}
+
+async function readUser(kind) {
+  const button = $('readUser');
+  const error = $('accountDialog').querySelector('.error');
+  error.textContent = '';
+  button.disabled = true;
+  button.lastElementChild.textContent = 'Membaca profil…';
+  try {
+    $('accountPage').value = `@${await invoke('phone_user', { kind, serial: $('accountPhone').value })}`;
+  } catch (e) {
+    error.textContent = String(e);
+  }
+  button.disabled = false;
+  button.lastElementChild.textContent = 'Ambil dari HP';
+}
+
+/** Dialog tetap terbuka bila gagal, supaya isiannya tidak hilang. */
+function submit(dialog, task) {
+  const error = dialog.querySelector('.error');
+  const ok = dialog.querySelector('button[value=ok]');
+  error.textContent = '';
+  dialog.querySelector('form').onsubmit = async (event) => {
+    if (event.submitter?.value !== 'ok') return;
+    event.preventDefault();
+    if (ok.disabled) return;
+    ok.disabled = true;
+    error.textContent = '';
+    try {
+      await flush();
+      await task();
+      dialog.close();
+    } catch (e) {
+      error.textContent = String(e);
+    } finally {
+      ok.disabled = false;
+    }
+  };
+  dialog.showModal();
+}
+
+$('cookieDialog').addEventListener('close', () => {
+  $('cookieText').value = '';
+  $('cookieFile').value = '';
+});
+$('cookieFile').onchange = async () => {
+  const file = $('cookieFile').files[0];
+  if (file) $('cookieText').value = await file.text();
+};
+
+/** Akun menurut platform: Facebook, TikTok, lalu yang lain. Urutan ini juga urutan pengerjaan posting. */
+const ranked = () => [...data.accounts].sort((a, b) => Object.keys(PLATFORM).indexOf(a.kind) - Object.keys(PLATFORM).indexOf(b.kind));
+$('account').onclick = (event) => {
+  event.stopPropagation();
+  const box = $('account').getBoundingClientRect();
+  menu(box.left, box.bottom + 4, ranked().map((a) => [a.name, () => a.id === data.current || chooseAccount(a.id), false, PLATFORM[a.kind][1], a.id === data.current, a.kind || 'facebook']));
+};
+async function chooseAccount(id) {
+  try {
+    await change('select_account', { id });
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+  selected = null;
+  results = {};
+  render();
+  showDetail();
+  showGallery();
+  refresh();
+  showSample();
+}
+$('editAccount').onclick = () => askAccount(account());
+$('newAccount').onclick = (event) => {
+  event.stopPropagation();
+  const box = $('newAccount').getBoundingClientRect();
+  const blank = { id: '', name: '', page: '', kind: '', serial: '' };
+  menu(box.left, box.bottom + 4, [
+    ['Fanspage Facebook (Chrome)', () => askAccount(blank), false, 'facebook-logo'],
+    ['TikTok di HP (USB)', () => askAccount({ ...blank, kind: 'tiktok' }), false, 'tiktok-logo'],
+    ['Shopee Video di HP (USB)', () => askAccount({ ...blank, kind: 'shopee' }), false, 'shopee'],
+  ]);
+};
+$('openChrome').onclick = () => work('Membuka Chrome…', async () => {
+  await invoke('open_chrome');
+  return 'Chrome terbuka. Login di sana bila belum.';
+});
+$('closeChrome').onclick = () => work('Menutup Chrome…', async () => {
+  await invoke('close_chrome');
+  return 'Chrome ditutup. Login tetap tersimpan.';
+});
+$('importCookies').onclick = () => submit($('cookieDialog'), async () => {
+  setBusy(true);
+  try {
+    notice(await invoke('import_cookies', { text: $('cookieText').value }), 'ok');
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+});
+
+// ---------- Konten ----------
+const EMPTY = { caption: '', link: '', hashtag: '', keyword: '' };
+const product = (path = data.draft.video) => data.rupa[path.replaceAll('/', '\\').toLowerCase()];
+/** Perubahan di panel didahulukan, lalu isi dari Rupa Studio. */
+const content = (path = data.draft.video) => data.contents[path] || product(path)?.content || EMPTY;
+
+function showOrigin() {
+  const from = product();
+  const edited = data.contents[data.draft.video];
+  $('product').textContent = from ? `${from.code} · ${from.title}` : data.draft.video ? 'Video ini belum dipasang ke produk di Rupa Studio.' : '';
+  $('origin').hidden = !(from && edited && FIELDS.some((key) => edited[key] !== from.content[key]));
+}
+$('revert').onclick = async () => {
+  try {
+    await change('revert_content', { video: data.draft.video });
+    showDetail();
+    mark();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+};
+
+for (const key of FIELDS) {
+  $(key).oninput = () => {
+    data.contents[data.draft.video] = { ...content(), [key]: $(key).value };
+    later('content');
+    if (key === 'caption') mark();
+    showOrigin();
+  };
+}
+$('button').oninput = () => {
+  data.draft.button = $('button').value;
+  later('content');
+  showSample();
+};
+async function showSample() {
+  try {
+    const text = await invoke('sample', { text: data.draft.button });
+    $('sample').textContent = text ? `Contoh: ${text} (${[...text].length} karakter)` : '';
+  } catch (error) {
+    $('sample').textContent = String(error);
+  }
+}
+
+function showDetail() {
+  const video = videos.find((v) => v.path === data.draft.video);
+  $('detailTitle').textContent = video ? video.name : 'Pilih video di galeri';
+  $('fields').disabled = !video;
+  // Kolom yang sedang diketik tidak ditimpa.
+  for (const key of FIELDS) if (document.activeElement !== $(key)) $(key).value = content()[key];
+  $('buttonLabel').textContent = onPhone() ? 'Teks di keranjang (paling banyak 30 karakter), berlaku untuk semua video' : 'Teks tombol produk, berlaku untuk semua video';
+  $('keyword').placeholder = '';
+  if (video && onPhone()) invoke('keyword', { video: video.path }).then((word) => ($('keyword').placeholder = word));
+  showOrigin();
+  if (document.activeElement !== $('button')) $('button').value = data.draft.button;
+}
+async function selectVideo(path) {
+  try {
+    await change('select_video', { video: path });
+    showDetail();
+    mark();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+}
+
+const source = (video) => `${convertFileSrc(video.path)}?${video.time}`;
+
+// Galeri hanya berisi gambar kecil. Tiap gambar dibuat sekali dari videonya, satu per satu, lalu disimpan.
+const THUMBS = 'gambar-kecil';
+const thumbKey = (video) => `/gambar/${encodeURIComponent(video.path)}?${video.time}`;
+const thumbs = new Map();
+const queue = [];
+let making = false;
+
+async function shoot(video) {
+  const film = el('video', { muted: true, preload: 'auto', crossOrigin: 'anonymous' });
+  let timeout;
+  try {
+    await new Promise((done, fail) => {
+      timeout = setTimeout(() => fail('Terlalu lama'), 10000);
+      film.onloadedmetadata = () => (film.currentTime = Math.min(0.5, film.duration / 2 || 0));
+      film.onseeked = done;
+      film.onerror = () => fail('Tidak bisa dibaca');
+      film.src = source(video);
+    });
+    const width = 300;
+    const canvas = el('canvas', { width, height: Math.round((width * film.videoHeight) / film.videoWidth) });
+    canvas.getContext('2d').drawImage(film, 0, 0, canvas.width, canvas.height);
+    return await new Promise((done, fail) => canvas.toBlob((blob) => (blob ? done(blob) : fail('Kosong')), 'image/jpeg', 0.8));
+  } finally {
+    clearTimeout(timeout);
+    film.onerror = null;
+    film.removeAttribute('src');
+    film.load();
+  }
+}
+
+async function thumb(video) {
+  const key = thumbKey(video);
+  if (!thumbs.has(key)) {
+    const store = await caches.open(THUMBS);
+    const saved = await store.match(key);
+    const blob = saved ? await saved.blob() : await shoot(video);
+    if (!saved) await store.put(key, new Response(blob));
+    thumbs.set(key, URL.createObjectURL(blob));
+  }
+  return thumbs.get(key);
+}
+
+async function makeThumbs() {
+  if (making) return;
+  making = true;
+  while (queue.length) {
+    const { video, frame } = queue.shift();
+    // Video yang tidak terbaca dibiarkan tanpa gambar; tetap bisa dipilih dan diunggah.
+    const src = await thumb(video).catch(() => '');
+    if (src && frame.isConnected) frame.prepend(el('img', { src, alt: '' }));
+  }
+  making = false;
+}
+
+/** Buang gambar milik video yang sudah tidak ada di folder. */
+async function tidy() {
+  const keep = new Set(videos.map(thumbKey));
+  for (const [key, url] of thumbs) {
+    if (keep.has(key)) continue;
+    URL.revokeObjectURL(url);
+    thumbs.delete(key);
+  }
+  const store = await caches.open(THUMBS);
+  for (const request of await store.keys()) {
+    const { pathname, search } = new URL(request.url);
+    if (!keep.has(pathname + search)) await store.delete(request);
+  }
+}
+
+const seen = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting) continue;
+    seen.unobserve(target);
+    queue.push({ video: target.video, frame: target });
+  }
+  makeThumbs();
+}, { root: $('gallery'), rootMargin: '300px' });
+
+/** Hanya satu video dimuat dalam satu waktu, dan dilepas dari memori begitu berhenti. */
+let film = null;
+function stopFilm() {
+  if (!film) return;
+  const old = film;
+  film = null;
+  old.onerror = old.onended = null;
+  old.pause();
+  old.removeAttribute('src');
+  old.load();
+  const frame = old.parentElement;
+  if (document.fullscreenElement === frame) document.exitFullscreen();
+  old.remove();
+  frame.querySelector('.film').remove();
+  frame.classList.remove('playing');
+  playButton(frame.querySelector('.play'), false);
+}
+function playButton(button, on) {
+  setIcon(button, on ? 'stop' : 'play');
+  hint(button, on ? 'Hentikan video' : 'Putar video', on ? 'Kembali ke gambar kecil.' : 'Memutar video di sini. Video lain yang sedang diputar berhenti.');
+}
+/** Kendali video sendiri: bawaan WebView menyembunyikan layar penuh di balik menu titik tiga. */
+function filmBar(film, frame) {
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const button = (name, title, act) => hint(el('button', { type: 'button', onclick: act }, icon(name)), title);
+  const change = (node, name, title) => {
+    setIcon(node, name);
+    hint(node, title);
+  };
+  const toggle = () => (film.paused ? film.play().catch(() => {}) : film.pause());
+  const full = () => (document.fullscreenElement ? document.exitFullscreen() : frame.requestFullscreen());
+  const pause = button('pause', 'Jeda', toggle);
+  const sound = button('speaker-high', 'Matikan suara', () => (film.muted = !film.muted));
+  const wide = button('corners-out', 'Layar penuh', full);
+  const seek = el('input', { type: 'range', min: 0, max: 1, step: 'any', value: 0, ariaLabel: 'Posisi video', oninput: () => (film.currentTime = seek.value * (film.duration || 0)) });
+  const time = el('span');
+  film.onplay = film.onpause = () => change(pause, film.paused ? 'play' : 'pause', film.paused ? 'Lanjutkan' : 'Jeda');
+  film.onvolumechange = () => change(sound, film.muted ? 'speaker-x' : 'speaker-high', film.muted ? 'Nyalakan suara' : 'Matikan suara');
+  film.ontimeupdate = film.onloadedmetadata = () => {
+    seek.value = film.currentTime / film.duration || 0;
+    time.textContent = `${clock(film.currentTime)} / ${clock(film.duration || 0)}`;
+  };
+  film.onclick = toggle;
+  film.ondblclick = full;
+  frame.onfullscreenchange = () => change(wide, document.fullscreenElement ? 'corners-in' : 'corners-out', document.fullscreenElement ? 'Keluar dari layar penuh' : 'Layar penuh');
+  return el('div', { className: 'film' }, seek, pause, sound, time, wide);
+}
+function playFilm(video, frame) {
+  const again = film?.parentElement === frame;
+  stopFilm();
+  if (again) return;
+  film = el('video', { autoplay: true, playsInline: true, src: source(video), onended: stopFilm, onerror: () => {
+    stopFilm();
+    notice(`${video.name} tidak bisa diputar di panel, tetapi tetap bisa diunggah.`, 'fail');
+  } });
+  frame.classList.add('playing');
+  frame.querySelector('.play').before(film, filmBar(film, frame));
+  frame.parentElement.scrollIntoView({ block: 'nearest' });
+  playButton(frame.querySelector('.play'), true);
+}
+
+function clip(video) {
+  const play = el('button', { type: 'button', className: 'play' }, icon('play'));
+  playButton(play, false);
+  const tick = hint(el('input', { type: 'checkbox', className: 'tick', onchange: () => {
+    if (tick.checked) picked.add(video.path);
+    else picked.delete(video.path);
+    showPicked();
+  } }), 'Pilih untuk diposting', 'Centang satu atau beberapa video, lalu klik Posting sekarang atau Jadwalkan.');
+  const frame = el('div', { className: 'frame' }, tick, play);
+  frame.video = video;
+  play.onclick = () => playFilm(video, frame);
+  const card = el('div', { className: 'clip', onclick: (event) => {
+    if (!event.target.closest('.play, video, .film, .tick')) selectVideo(video.path);
+  } }, frame, el('button', { type: 'button', className: 'pick' }, el('span'), el('small')));
+  card.dataset.path = video.path;
+  card.dataset.name = video.name;
+  seen.observe(frame);
+  return card;
+}
+
+/** Perbarui tanda pilihan dan caption tanpa memuat ulang gambarnya. */
+function mark() {
+  for (const card of $('gallery').children) {
+    const { path, name } = card.dataset;
+    const [title, state] = card.lastElementChild.children;
+    const from = product(path);
+    const ready = content(path).caption.trim();
+    title.textContent = `${from ? `${from.code} · ` : ''}${name}`;
+    const sent = ranked().map((a) => [a, postOf(path, a.id)]).filter(([, post]) => post);
+    const said = sent.map(([a, post]) => `${a.name}: ${postLabel(post)}`);
+    state.className = sent.length ? 'sent' : ready ? 'ready' : '';
+    state.replaceChildren(...(sent.length ? sent.map(([a, post], i) => hint(el('span', { className: STATUS[post.status][1], role: 'img' }, icon(PLATFORM[a.kind][1])), said[i], post.note)) : [ready ? 'Caption siap' : 'Belum ada caption']));
+    if (sent.length === 1) state.append(el('span', { className: STATUS[sent[0][1].status][1], textContent: postLabel(sent[0][1]) }));
+    card.querySelector('.tick').checked = picked.has(path);
+    card.classList.toggle('on', path === data.draft.video);
+    hint(card.lastElementChild, `${title.textContent}, ${said.join(', ') || state.textContent}`, from ? `${from.title}. ${path}` : path).setAttribute('aria-pressed', path === data.draft.video);
+  }
+}
+
+function showGallery() {
+  const find = $('search').value.trim().toLowerCase();
+  const group = $('group').value;
+  const only = $('only').value;
+  const list = videos.filter((v) => (!group || v.group === group) && (!only || !!postOf(v.path) === (only === 'any')) && `${v.name} ${product(v.path)?.code ?? ''} ${product(v.path)?.title ?? ''}`.toLowerCase().includes(find));
+  seen.disconnect();
+  queue.length = 0;
+  stopFilm();
+  $('gallery').replaceChildren(...list.map(clip));
+  $('libraryNote').textContent = list.length ? `${list.length} video di ${data.folder}` : videos.length ? 'Tidak ada video yang cocok.' : `Belum ada video di ${data.folder}`;
+  mark();
+}
+
+async function loadVideos() {
+  let problem = '';
+  try {
+    videos = await invoke('videos');
+    tidy().catch(() => {});
+    for (const path of picked) if (!videos.some((v) => v.path === path)) picked.delete(path);
+    showPicked();
+  } catch (error) {
+    videos = [];
+    problem = String(error);
+  }
+  const group = $('group').value;
+  const groups = [...new Set(videos.map((v) => v.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id'));
+  $('group').replaceChildren(el('option', { value: '', textContent: 'Semua folder' }), ...groups.map((g) => el('option', { value: g, textContent: g, selected: g === group })));
+  showGallery();
+  showPosts();
+  if (problem) $('libraryNote').textContent = problem;
+  showDetail();
+}
+$('search').oninput = showGallery;
+$('group').onchange = showGallery;
+$('only').onchange = showGallery;
+/** Samakan dengan Rupa Studio dan isi folder. Galeri hanya digambar ulang bila daftar videonya berubah. */
+let syncing = false;
+async function sync() {
+  if (syncing || busy) return;
+  syncing = true;
+  try {
+    let state = ['Rupa Studio tersambung.', 'ok'];
+    try {
+      if (await invoke('sync_rupa')) {
+        await flush();
+        data.rupa = (await invoke('load')).rupa;
+        showDetail();
+        mark();
+      }
+    } catch (error) {
+      state = [`${error} Memakai data terakhir.`, 'warn'];
+    }
+    $('rupa').textContent = state[0];
+    $('rupa').className = `status ${state[1]}`;
+    const now = await invoke('videos').catch(() => null);
+    if (now && JSON.stringify(now) !== JSON.stringify(videos)) await loadVideos();
+  } catch (error) {
+    notice(String(error), 'fail');
+  } finally {
+    syncing = false;
+  }
+}
+$('reload').onclick = async () => {
+  await loadVideos();
+  sync();
+};
+window.addEventListener('focus', sync);
+setInterval(sync, 30000);
+$('folder').onclick = () => ask('Folder konten', 'Lokasi folder', data.folder, null, async (folder) => {
+  await change('set_folder', { folder });
+  await loadVideos();
+});
+
+// ---------- Posting ----------
+const STATUS = {
+  waiting: ['Terjadwal', 'blue'], running: ['Berjalan', 'blue'], publishing: ['Menekan Publish', 'blue'], posted: ['Terposting', 'green'],
+  failed: ['Gagal', 'red'], check: ['Perlu dicek', 'amber'], missed: ['Terlewat', 'amber'],
+};
+const picked = new Set();
+const when = (time) => new Date(time).toLocaleString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const fileName = (path) => path.split('\\').pop();
+const postLabel = (post) => (post.status !== 'waiting' ? STATUS[post.status][0] : post.time <= Date.now() ? 'Menunggu giliran' : `Terjadwal ${when(post.time)}`);
+
+/** Keadaan terpenting satu video di satu akun: yang sedang berlangsung dulu, lalu yang sudah terposting. */
+function postOf(path, id = data.current) {
+  const order = ['publishing', 'running', 'waiting', 'check', 'posted', 'missed', 'failed'];
+  return data.postings.filter((p) => p.video === path && p.account === id).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))[0];
+}
+
+function showPicked() {
+  $('pickBar').hidden = !picked.size;
+  $('pickCount').textContent = `${picked.size} dipilih`;
+}
+$('pickAll').onclick = () => {
+  for (const card of $('gallery').children) picked.add(card.dataset.path);
+  mark();
+  showPicked();
+};
+$('pickNone').onclick = () => {
+  picked.clear();
+  mark();
+  showPicked();
+};
+
+/** Waktu setempat untuk isian datetime-local. */
+const local = (time) => new Date(time - new Date(time).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const nextHour = () => Math.ceil((Date.now() + 60000) / 3600000) * 3600000;
+function postDialog(title, what, okText, okIcon) {
+  const dialog = $('postDialog');
+  const ok = dialog.querySelector('button[value=ok]');
+  dialog.querySelector('h2').textContent = title;
+  $('postWhat').textContent = what;
+  setIcon(ok, okIcon);
+  ok.lastElementChild.textContent = okText;
+  $('postTime').min = local(Date.now());
+  return dialog;
+}
+
+/** Satu baris per akun: centang, platform, dan tugasnya. `saved` adalah tujuan terakhir folder ini. */
+function goals(list, saved) {
+  const known = saved.filter((t) => tasksOf(t.account).some((x) => x.id === t.task));
+  return ranked().map((a) => {
+    const before = known.find((t) => t.account === a.id);
+    const tasks = tasksOf(a.id);
+    const [platform, logo] = PLATFORM[a.kind];
+    const tick = el('input', { type: 'checkbox', checked: known.length ? !!before : a.id === data.current, disabled: !tasks.length });
+    const choose = el('select', { ariaLabel: `Tugas untuk ${a.name}`, disabled: !tasks.length }, ...tasks.map((t) => el('option', { value: t.id, textContent: t.name, selected: t.id === (before?.task ?? data.task) })));
+    if (!tasks.length) choose.append(el('option', { textContent: 'Belum ada tugas' }));
+    const sent = list.filter((path) => data.postings.some((p) => p.video === path && p.account === a.id && !['failed', 'missed'].includes(p.status))).length;
+    const row = el('div', { className: 'goal' }, el('label', {}, tick, icon(logo), el('span', {}, a.name, el('small', { textContent: a.kind ? `${platform} · @${a.page}` : platform }))), choose);
+    if (sent) row.append(el('span', { className: 'already warn', textContent: `${sent} dari ${list.length} video sudah diposting atau dijadwalkan ke sini.` }));
+    return Object.assign(row, { tick, task: choose, account: a.id, sent });
+  });
+}
+
+function askPost(later) {
+  const list = videos.map((v) => v.path).filter((path) => picked.has(path));
+  const groups = new Set(videos.filter((v) => picked.has(v.path)).map((v) => v.group));
+  const group = groups.size === 1 ? [...groups][0] : null;
+  const names = list.slice(0, 4).map(fileName).join(', ') + (list.length > 4 ? ` dan ${list.length - 4} lainnya` : '');
+  const dialog = postDialog(later ? 'Jadwalkan posting' : 'Posting sekarang?', `${list.length} video: ${names}`, later ? 'Jadwalkan' : 'Posting sekarang', later ? 'calendar-plus' : 'paper-plane-tilt');
+  hint(dialog.querySelector('button[value=ok]'), later ? 'Jadwalkan' : 'Posting sekarang', later ? 'Panel akan memposting sendiri saat jamnya tiba.' : 'Panel menekan tombol Publish atau Posting sendiri. Tidak bisa dibatalkan setelah terposting.');
+  $('postTo').hidden = false;
+  $('targets').replaceChildren(...goals(list, data.targets[group] || []));
+  $('postTimeLabel').hidden = !later;
+  $('postTime').value = local(nextHour());
+  $('postGap').hidden = list.length < 2;
+  [$('gapLow').value, $('gapHigh').value] = data.gap;
+  $('postAgain').checked = false;
+  const old = () => {
+    const rows = [...$('targets').children];
+    $('postAgainLabel').hidden = !rows.some((row) => row.tick.checked && row.sent);
+  };
+  $('postAgainLabel').lastElementChild.textContent = 'Posting lagi juga yang sudah pernah. Tanpa ini, yang sudah pernah dilewati.';
+  $('targets').onchange = old;
+  old();
+  $('postHint').textContent = `${group === null ? 'Videonya dari beberapa folder, jadi pilihan tujuan tidak diingat.' : `Tujuan ini diingat untuk ${group ? `folder ${group}` : 'video di folder utama'}.`} Caption dan teks tombol dikunci sekarang, jadi perubahan sesudahnya tidak ikut.`;
+  submit(dialog, async () => {
+    const time = later ? new Date($('postTime').value).getTime() : null;
+    if (later && !time) throw 'Isi jam mulainya.';
+    const gap = [Number($('gapLow').value), Number($('gapHigh').value)].map((n) => Math.max(0, Math.round(n) || 0));
+    const targets = [...$('targets').children].filter((row) => row.tick.checked).map((row) => ({ account: row.account, task: row.task.value }));
+    data = await invoke('add_postings', { new: { videos: list, targets, group, time, gap: list.length > 1 ? gap : data.gap, again: $('postAgain').checked } });
+    picked.clear();
+    showPicked();
+    showTab('posts');
+  });
+}
+$('postNow').onclick = () => askPost(false);
+$('postLater').onclick = () => askPost(true);
+
+async function actPost(id, action, time = null) {
+  try {
+    await change('set_posting', { id, action, time });
+    showPosts();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+}
+function askTime(post) {
+  const dialog = postDialog('Ubah jam', fileName(post.video), 'Simpan', 'calendar-blank');
+  hint(dialog.querySelector('button[value=ok]'), 'Simpan', 'Posting menunggu sampai jam ini.');
+  for (const id of ['postTo', 'postGap', 'postAgainLabel']) $(id).hidden = true;
+  $('postTimeLabel').hidden = false;
+  $('postTime').value = local(post.time > Date.now() ? post.time : nextHour());
+  $('postHint').textContent = '';
+  submit(dialog, async () => {
+    const time = new Date($('postTime').value).getTime();
+    if (!time) throw 'Isi jamnya.';
+    await change('set_posting', { id: post.id, action: 'time', time });
+    showPosts();
+  });
+}
+async function showShot(post) {
+  try {
+    $('shotImage').src = await invoke('read_shot', { name: post.shot });
+    $('shotNote').textContent = `${fileName(post.video)}: ${post.note}`;
+    $('shotDialog').showModal();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+}
+
+/** Tombol untuk tiap status. Tindakan yang tidak bisa dibatalkan meminta konfirmasi lewat menu kecil. */
+function postActions(post) {
+  const button = (name, title, info, act) => hint(el('button', { type: 'button', onclick: act }, icon(name)), title, info);
+  const sure = (name, title, info, text, act) => button(name, title, info, (event) => {
+    event.stopPropagation();
+    const box = event.currentTarget.getBoundingClientRect();
+    menu(box.right - 230, box.bottom + 4, [[text, act, false, name], ['Batal', () => {}, false, 'x-circle']]);
+  });
+  const { id, status } = post;
+  const list = [];
+  if (status === 'running' || status === 'publishing') return [button('stop', 'Hentikan', 'Menghentikan posting ini. Bila Publish sudah ditekan, statusnya menjadi Perlu dicek.', () => invoke('stop'))];
+  if (['waiting', 'missed', 'failed'].includes(status)) {
+    list.push(sure('paper-plane-tilt', status === 'failed' ? 'Coba lagi' : 'Posting sekarang', 'Memposting video ini sekarang juga.', 'Ya, posting sekarang', () => actPost(id, 'time', Date.now())));
+    list.push(button('clock-clockwise', 'Ubah jam', 'Pindahkan ke jam lain.', () => askTime(post)));
+  }
+  if (status === 'check') {
+    list.push(button('check-circle', 'Tandai berhasil', 'Pakai ini bila videonya sudah ada di akunnya.', () => actPost(id, 'posted')));
+    list.push(sure('x-circle', 'Tandai gagal', 'Pakai ini bila videonya tidak ada di akunnya. Setelah itu bisa dicoba lagi.', 'Ya, videonya tidak ada di akunnya', () => actPost(id, 'failed')));
+  }
+  if (post.shot) list.push(button('image', 'Lihat layar', 'Tampilan Chrome atau HP saat posting ini berakhir.', () => showShot(post)));
+  if (status === 'failed' || status === 'check') list.push(button('scroll', 'Lihat log', 'Catatan lengkap tiap langkah, termasuk galatnya.', () => showLog(true)));
+  list.push(sure('trash', status === 'waiting' ? 'Batalkan jadwal' : 'Hapus dari daftar', status === 'waiting' ? 'Video ini tidak akan diposting.' : 'Hanya menghapus catatannya. Postingannya tidak berubah.', status === 'waiting' ? 'Ya, batalkan jadwal' : 'Ya, hapus catatan', () => actPost(id, 'delete')));
+  return list;
+}
+
+function postRow(post) {
+  const picture = el('img', { className: 'thumb', alt: '' });
+  const video = videos.find((v) => v.path === post.video);
+  if (video) thumb(video).then((src) => (picture.src = src), () => {});
+  const from = product(post.video);
+  const title = `${from ? `${from.code} · ` : ''}${fileName(post.video)}`;
+  const owner = account(post.account);
+  const time = post.done ? when(post.done) : post.time <= Date.now() ? '' : when(post.time);
+  const label = post.status === 'waiting' && post.time <= Date.now() ? 'Menunggu giliran' : STATUS[post.status][0];
+  const detail = [`Tombol: ${post.button || '-'}`, post.note, post.content.caption].filter(Boolean).join('. ');
+  return el('li', {}, picture, el('div', {},
+    hint(el('p', {}, el('strong', { textContent: title })), title, detail),
+    el('p', {}, el('span', { className: `badge ${STATUS[post.status][1]}`, textContent: label }), ` ${time ? `${time} · ` : ''}`, ...(owner ? [icon(PLATFORM[owner.kind][1]), ` ${owner.name}`] : ['Akun dihapus'])),
+    ...(post.note ? [hint(el('p', { className: 'note', textContent: post.note }), label, post.note)] : [])),
+  el('div', { className: 'acts' }, ...postActions(post)));
+}
+
+const ACTIVE = ['publishing', 'running', 'waiting'];
+const FILTERS = {
+  all: ['Semua', '', () => true, 'Semua posting.'],
+  next: ['Menunggu', 'blue', (p) => ACTIVE.includes(p.status), 'Yang terjadwal dan yang sedang berjalan.'],
+  posted: ['Terposting', 'green', (p) => p.status === 'posted', 'Yang sudah terposting.'],
+  failed: ['Gagal', 'red', (p) => p.status === 'failed', 'Berhenti sebelum Publish ditekan, jadi aman dicoba lagi.'],
+  check: ['Perlu dicek', 'amber', (p) => p.status === 'check', 'Publish sudah ditekan tetapi hasilnya tidak jelas. Periksa di akunnya.'],
+  missed: ['Terlewat', 'amber', (p) => p.status === 'missed', 'Panel atau PC mati saat jamnya tiba.'],
+};
+let filter = 'all';
+let place = null; // jenis akun yang ditampilkan, null berarti semua
+const placed = (post) => place === null || account(post.account)?.kind === place;
+/** Saringan platform hanya tampil bila ada lebih dari satu. */
+function showPlaces() {
+  const kinds = Object.keys(PLATFORM).filter((kind) => data.accounts.some((a) => a.kind === kind));
+  if (!kinds.includes(place)) place = null;
+  $('postPlace').hidden = kinds.length < 2;
+  const chip = (kind, text, info, ...inside) => {
+    const button = hint(el('button', { type: 'button', onclick: () => {
+      place = kind;
+      showPosts();
+      $('postPlace').querySelector('[aria-pressed=true]').focus();
+    } }, ...inside, text), text, info);
+    button.setAttribute('aria-pressed', kind === place);
+    return button;
+  };
+  $('postPlace').replaceChildren(chip(null, 'Semua platform', 'Posting ke semua platform.'), ...kinds.map((kind) => chip(kind, PLATFORM[kind][0], `Hanya posting ke ${PLATFORM[kind][0]}.`, icon(PLATFORM[kind][1]))));
+}
+$('postFilter').append(...Object.entries(FILTERS).map(([key, [name, color, , info]]) => {
+  const chip = hint(el('button', { type: 'button', className: color, onclick: () => {
+    filter = key;
+    showPosts();
+  } }, name, el('b')), name, info);
+  chip.dataset.filter = key;
+  return chip;
+}));
+
+function showPosts() {
+  const now = ACTIVE;
+  const waiting = data.postings.filter((p) => now.includes(p.status)).length;
+  const trouble = data.postings.filter((p) => ['check', 'missed', 'failed'].includes(p.status)).length;
+  $('postCount').textContent = data.postings.length ? `(${[waiting && `${waiting} menunggu`, trouble && `${trouble} perlu dilihat`].filter(Boolean).join(', ') || data.postings.length})` : '';
+  mark();
+  if ($('postsPane').hidden) return;
+  showPlaces();
+  const shown = data.postings.filter(placed);
+  for (const chip of $('postFilter').children) {
+    const count = shown.filter(FILTERS[chip.dataset.filter][2]).length;
+    chip.lastElementChild.textContent = count;
+    chip.classList.toggle('some', count > 0);
+    chip.setAttribute('aria-pressed', chip.dataset.filter === filter);
+  }
+  const list = shown.filter(FILTERS[filter][2]).sort((a, b) => {
+    const [x, y] = [now.includes(a.status), now.includes(b.status)];
+    return x !== y ? y - x : x ? a.time - b.time : b.done - a.done || b.time - a.time;
+  });
+  const top = $('posts').scrollTop;
+  $('posts').replaceChildren(...list.map(postRow));
+  if (!list.length) $('posts').append(el('li', { className: 'empty', textContent: data.postings.length ? 'Tidak ada posting yang cocok dengan saringan ini.' : 'Belum ada posting. Centang video di tab Konten, lalu klik Posting sekarang atau Jadwalkan.' }));
+  $('posts').scrollTop = top;
+}
+
+const TABS = { content: ['tabContent', 'contentPane'], posts: ['tabPosts', 'postsPane'], screen: ['tabScreen', 'screenPane'] };
+let tab = 'content';
+function showTab(name) {
+  tab = name;
+  stopFilm();
+  for (const [key, [button, pane]] of Object.entries(TABS)) {
+    $(pane).hidden = key !== name;
+    $(button).setAttribute('aria-selected', key === name);
+  }
+  endStill();
+  followScreen();
+  showPosts();
+}
+for (const [name, [tab]] of Object.entries(TABS)) $(tab).onclick = () => showTab(name);
+
+// ---------- Lebar kolom langkah ----------
+const WIDTH = 'lebar-langkah';
+let wide = Number(localStorage.getItem(WIDTH)) || 600;
+/** Lebar pilihan tetap diingat walau jendela sedang terlalu sempit untuknya. */
+const fit = () => Math.max(480, Math.min(wide, innerWidth - 500));
+function widen(value) {
+  if (value) wide = value;
+  wide = value ? fit() : wide;
+  document.documentElement.style.setProperty('--work', `${fit()}px`);
+  if (value) localStorage.setItem(WIDTH, wide);
+}
+$('resizer').onpointerdown = (event) => {
+  const bar = $('resizer');
+  bar.setPointerCapture(event.pointerId);
+  bar.classList.add('on');
+  bar.onpointermove = (e) => widen(innerWidth - e.clientX - 4);
+  bar.onlostpointercapture = () => {
+    bar.onpointermove = null;
+    bar.classList.remove('on');
+  };
+};
+$('resizer').ondblclick = () => widen(600);
+$('resizer').onkeydown = (event) => {
+  const by = { ArrowLeft: 20, ArrowRight: -20 }[event.key];
+  if (!by) return;
+  event.preventDefault();
+  widen(fit() + by);
+};
+window.addEventListener('resize', () => widen());
+widen();
+
+// ---------- Tugas ----------
+/** Dialog satu isian. `from` berisi pilihan isi awal untuk tugas baru. */
+function ask(title, label, value, from, task) {
+  const dialog = $('nameDialog');
+  dialog.querySelector('h2').textContent = title;
+  $('nameLabel').firstElementChild.textContent = label;
+  $('nameInput').value = value;
+  $('fromLabel').hidden = !from;
+  $('fromInput').replaceChildren(...(from || []).map(([v, t]) => el('option', { value: v, textContent: t })));
+  submit(dialog, () => task($('nameInput').value, $('fromInput').value));
+  $('nameInput').select();
+}
+
+async function changeTask(command, args) {
+  await change(command, args);
+  selected = null;
+  results = {};
+  render();
+}
+$('task').onchange = () => changeTask('select_task', { id: $('task').value }).catch((e) => {
+  notice(String(e), 'fail');
+  render();
+});
+$('taskMenu').onclick = (event) => {
+  event.stopPropagation();
+  const box = $('taskMenu').getBoundingClientRect();
+  const { id, name } = task();
+  menu(box.right - 200, box.bottom + 4, [
+    ['Tugas baru', () => ask('Tugas baru', 'Nama tugas', '', [['', 'Kosong'], ['bawaan', { tiktok: 'Bawaan Posting TikTok', shopee: 'Bawaan Posting Shopee Video' }[account()?.kind] ?? 'Bawaan Upload Reels Facebook']], (n, from) => changeTask('add_task', { name: n, from })), false, 'plus'],
+    ['Ganti nama', () => ask('Ganti nama tugas', 'Nama tugas', name, null, (n) => changeTask('rename_task', { id, name: n })), false, 'pencil-simple'],
+    ['Duplikat', () => changeTask('add_task', { name: `${name} (salinan)`, from: id }), false, 'copy'],
+    null,
+    ['Ekspor tugas ini', () => exportTasks(id), false, 'upload-simple'],
+    [`Ekspor semua tugas (${data.tasks.length})`, () => exportTasks(''), false, 'upload-simple'],
+    ['Impor tugas', () => $('taskFile').click(), false, 'download-simple'],
+    null,
+    ['Hapus tugas', () => {
+      const box = $('taskMenu').getBoundingClientRect();
+      menu(box.right - 200, box.bottom + 4, [[`Ya, hapus "${name}"`, () => changeTask('delete_task', { id }), false, 'trash'], ['Batal', () => {}, false, 'x-circle']]);
+    }, tasksOf().length < 2 || locked(), 'trash'],
+  ]);
+};
+
+/** Simpan tugas ke file. Id kosong berarti semua tugas di semua platform. */
+async function exportTasks(id) {
+  await flush();
+  const path = await invoke('export_tasks', { id });
+  if (path) notice(`Tersimpan di ${path}`, 'ok');
+}
+$('taskFile').onchange = async () => {
+  const [file] = $('taskFile').files;
+  if (!file) return;
+  try {
+    if (file.size > 5e6) throw 'File ini terlalu besar untuk file tugas.';
+    const text = await file.text();
+    await flush();
+    const [now, made] = await invoke('import_tasks', { text });
+    data = now;
+    selected = null;
+    results = {};
+    render();
+    const away = made.some(([, kind]) => kind !== (account()?.kind ?? ''));
+    notice(`Masuk: ${made.map(([name, kind]) => `${name} (${PLATFORM[kind][0]})`).join(', ')}.${away ? ' Tugas platform lain tampil saat akun platform itu dipilih.' : ''}`, 'ok');
+  } catch (error) {
+    notice(String(error), 'fail');
+  } finally {
+    // Supaya file yang sama bisa dipilih lagi.
+    $('taskFile').value = '';
+  }
+};
+
+// ---------- Menu ----------
+let opener = null;
+function menu(x, y, items) {
+  const box = $('menu');
+  const back = document.activeElement;
+  opener = back;
+  box.replaceChildren(...items.map((item) => {
+    if (!item) return el('hr');
+    const [text, act, disabled = false, name = 'minus', current = false, platform] = item;
+    const button = el('button', { role: 'menuitem', disabled, ariaCurrent: current ? 'true' : null, onclick: async (event) => {
+      event.stopPropagation();
+      box.hidden = true;
+      back?.focus?.();
+      try {
+        await act();
+      } catch (error) {
+        notice(String(error), 'fail');
+      }
+    } }, icon(name), text);
+    if (platform) button.dataset.platform = platform;
+    return button;
+  }));
+  box.hidden = false;
+  box.style.left = `${Math.max(4, Math.min(x, innerWidth - box.offsetWidth - 4))}px`;
+  box.style.top = `${Math.max(4, Math.min(y, innerHeight - box.offsetHeight - 4))}px`;
+  box.querySelector('button:enabled')?.focus();
+  box.onkeydown = (event) => {
+    const list = [...box.querySelectorAll('button:enabled')];
+    const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      box.hidden = true;
+      back?.focus?.();
+    } else if (move) {
+      event.preventDefault();
+      list[(list.indexOf(document.activeElement) + move + list.length) % list.length].focus();
+    }
+  };
+}
+/** Tombol yang menunya baru ditutup oleh tekanan ini, supaya kliknya tidak membukanya lagi. */
+let shut = null;
+// Tahap capture: tetap terpanggil walaupun bagian yang diklik menahan event-nya sendiri.
+addEventListener('pointerdown', (event) => {
+  const box = $('menu');
+  shut = null;
+  if (box.hidden || box.contains(event.target)) return;
+  box.hidden = true;
+  if (event.button === 0 && opener !== document.body && opener?.contains(event.target)) shut = opener;
+}, true);
+addEventListener('click', (event) => {
+  if (shut?.contains(event.target)) event.stopImmediatePropagation();
+  shut = null;
+}, true);
+// Bilah judul dan aplikasi lain tidak mengirim klik ke halaman ini.
+listen('frame', () => ($('menu').hidden = true));
+addEventListener('blur', () => ($('menu').hidden = true));
+
+// ---------- Langkah ----------
+const locked = () => task().locked;
+
+/** Riwayat perubahan langkah per tugas, selama aplikasi terbuka. */
+const history = new Map();
+function past() {
+  if (!history.has(data.task)) history.set(data.task, { undo: [], redo: [], tag: null, time: 0 });
+  return history.get(data.task);
+}
+/** Dipanggil sebelum langkah diubah. Ketikan beruntun di kolom yang sama (`tag`) dihitung satu perubahan. */
+function remember(tag = null) {
+  const h = past();
+  const same = tag && h.tag === tag && Date.now() - h.time < 1500;
+  Object.assign(h, { tag, time: Date.now(), redo: [] });
+  if (same) return;
+  h.undo.push(JSON.stringify(steps()));
+  if (h.undo.length > 100) h.undo.shift();
+}
+function travel(from, to) {
+  const h = past();
+  if (locked() || !h[from].length) return;
+  const before = new Map(steps().map((s) => [s.id, JSON.stringify(s)]));
+  h[to].push(JSON.stringify(steps()));
+  task().steps = JSON.parse(h[from].pop());
+  h.tag = null;
+  const changed = steps().filter((s) => before.get(s.id) !== JSON.stringify(s));
+  for (const step of changed) delete results[step.id];
+  if (changed.length) selected = changed[0].id;
+  later('steps');
+  render();
+  $('steps').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+}
+$('undo').onclick = () => travel('undo', 'redo');
+$('redo').onclick = () => travel('redo', 'undo');
+document.addEventListener('keydown', (event) => {
+  // Di kolom isian, Ctrl+Z tetap milik kolom itu.
+  if (!event.ctrlKey || event.altKey || event.target.closest('input, textarea, select, dialog')) return;
+  const key = event.key.toLowerCase();
+  if (key === 'y' || (key === 'z' && event.shiftKey)) travel('redo', 'undo');
+  else if (key === 'z') travel('undo', 'redo');
+  else return;
+  event.preventDefault();
+});
+$('lock').onclick = async () => {
+  try {
+    await change('lock_task', { id: data.task, locked: !locked() });
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+  render();
+};
+$('hidden').onclick = async () => {
+  try {
+    await change('set_hidden', { hidden: !data.hidden });
+  } catch (error) {
+    notice(String(error), 'fail');
+    data = await invoke('load');
+  }
+  stepButtons();
+};
+
+const needsTarget = (step) => acts()[step.action]?.[1] === true && !step.target.trim();
+
+function render() {
+  const now = account();
+  $('account').replaceChildren(...(now ? [icon(PLATFORM[now.kind][1])] : []), el('span', { textContent: now?.name ?? 'Pilih akun' }), icon('caret-down'));
+  hint($('account'), `Akun: ${now?.name ?? 'belum dipilih'}`, `${now ? `${PLATFORM[now.kind][0]}. ` : ''}Klik untuk pindah akun.`);
+  document.body.classList.toggle('on-phone', onPhone());
+  document.body.dataset.kind = now?.kind ?? '';
+  $('account').dataset.platform = now ? now.kind || 'facebook' : '';
+  $('task').replaceChildren(...tasksOf().map((t) => el('option', { value: t.id, textContent: t.name, selected: t.id === data.task })));
+  if (at() < 0) selected = null;
+  if (tab === 'screen' && !onPhone()) showTab('content');
+  followScreen();
+  drawSteps();
+  drawEditor();
+}
+
+/** Langkah di antara Bila muncul dan Akhir bagian. */
+function inside(index) {
+  const above = steps().slice(0, index).findLast((s) => ['if', 'endif'].includes(s.action));
+  return above?.action === 'if' && steps()[index].action !== 'if';
+}
+
+function drawSteps() {
+  const list = $('steps');
+  const top = list.scrollTop;
+  list.replaceChildren(...steps().map(row));
+  if (!steps().length) list.append(el('li', { className: 'empty note', textContent: '' }, el('span'), el('span', { textContent: 'Belum ada langkah. Klik Tambah langkah.' })));
+  list.scrollTop = top;
+  stepButtons();
+}
+
+function row(step, index) {
+  const state = results[step.id]?.state || '';
+  const note = ['note', 'endif'].includes(step.action);
+  const need = !state && needsTarget(step);
+  const name = step.label || (acts()[step.action]?.[0] ?? step.action);
+  const li = el('li', { className: `${state} ${step.off ? 'off' : ''} ${need ? 'need' : ''} ${note ? 'note' : ''} ${inside(index) ? 'inside' : ''}` },
+    el('span', { className: 'dim', textContent: index + 1 }));
+  if (!note) li.append(hint(el('span', { className: 'dim kind', role: 'img' }, icon(KIND[step.action] || 'minus')), acts()[step.action]?.[0] ?? step.action, ABOUT[step.action]));
+  li.append(note ? el('span', { textContent: name }) : hint(el('span', { textContent: name }), name, step.off ? 'Dimatikan, jadi dilewati saat dijalankan.' : step.target || step.value));
+  if (!note) {
+    const act = (name, title, info) => hint(el('button', { type: 'button', tabIndex: -1, disabled: busy, onclick: () => {
+      select(step.id);
+      run(at(), true);
+    } }, icon(name)), title, info);
+    const now = need ? 'need' : state;
+    const result = el('span', { className: 'result' });
+    if (MARK[now]) {
+      result.append(icon(MARK[now]));
+      result.setAttribute('role', 'img');
+      hint(result, RESULT[now], need ? `Klik langkah ini, lalu pilih elemennya di ${DEVICE()}.` : results[step.id].text);
+    }
+    const look = acts()[step.action]?.[1] ? [hint(el('button', { type: 'button', tabIndex: -1, disabled: busy, onclick: () => showStep(step) }, icon('eye')), `Tunjukkan di ${DEVICE()}`, onPhone() ? 'Membekukan tab Layar HP dan menandai elemen langkah ini, tanpa mengetuknya.' : 'Menandai elemen langkah ini di halaman selama 4 detik, tanpa mengkliknya.')] : [];
+    li.append(result, el('div', { className: 'acts' }, ...look, act('play', 'Coba langkah ini', 'Menjalankan satu langkah ini saja. Klik kanan untuk menjalankan dari sini sampai selesai.')));
+  }
+  li.dataset.id = step.id;
+  li.setAttribute('role', 'option');
+  li.setAttribute('aria-selected', step.id === selected);
+  return li;
+}
+
+function stepButtons() {
+  if (!data) return;
+  $('run').disabled = busy || !steps().length;
+  document.querySelectorAll('#steps button').forEach((b) => (b.disabled = busy));
+  document.querySelectorAll('[data-pick]').forEach((b) => (b.disabled = busy || locked()));
+  $('addStep').disabled = locked();
+  $('undo').disabled = locked() || !past().undo.length;
+  $('redo').disabled = locked() || !past().redo.length;
+  setIcon($('lock'), locked() ? 'lock-key' : 'lock-key-open');
+  $('lock').setAttribute('aria-pressed', locked());
+  hint($('lock'), locked() ? 'Langkah terkunci' : 'Kunci langkah', locked() ? 'Langkah tidak bisa diubah, tetapi tetap bisa dijalankan. Klik untuk membuka kunci.' : 'Mencegah langkah berubah atau terhapus tanpa sengaja.');
+  setIcon($('hidden'), data.hidden ? 'ghost' : 'monitor');
+  $('hidden').setAttribute('aria-pressed', data.hidden);
+  hint($('hidden'), data.hidden ? 'Chrome disembunyikan' : 'Chrome ditampilkan', data.hidden ? 'Tugas berjalan tanpa jendela Chrome. Klik untuk menampilkannya, atau klik Buka Chrome untuk melihat sebentar.' : 'Klik supaya tugas berjalan tanpa jendela Chrome. Bisa diganti kapan saja, juga saat tugas berjalan.');
+}
+
+function select(id) {
+  if (selected === id) return;
+  selected = id;
+  drawSteps();
+  drawEditor();
+  $('steps').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+}
+/** Tutup isian langkah. Isinya sudah tersimpan sendiri. */
+function closeEditor() {
+  const inside = $('editor').contains(document.activeElement);
+  select(null);
+  if (inside) $('steps').focus({ preventScroll: true });
+}
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.defaultPrevented || !selected || view.still || logOpen() || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  closeEditor();
+});
+$('work').addEventListener('pointerdown', (event) => {
+  const { target } = event;
+  // Hanya area kosong; batang gulir juga dihitung sebagai daftarnya sendiri.
+  if (event.button !== 0 || logOpen() || target.closest('button, input, select, textarea, label, #notice, #editor fieldset, #steps li[data-id]')) return;
+  if (event.clientX - target.getBoundingClientRect().left > target.clientWidth + target.clientLeft) return;
+  if (selected) closeEditor();
+});
+
+/** Ubah susunan langkah, pilih langkah `next`, lalu simpan. */
+function arrange(edit, next = selected) {
+  if (locked()) return;
+  remember();
+  edit(steps());
+  selected = next;
+  later('steps');
+  render();
+}
+const fresh = (step) => ({ ...step, id: crypto.randomUUID() });
+const blank = () => fresh({ label: '', action: 'click', by: onPhone() ? 'text' : 'xpath', target: '', near: '', value: '', timeout: 20, optional: false, off: false });
+
+function insert(step) {
+  arrange((list) => list.splice(at() < 0 ? list.length : at() + 1, 0, step), step.id);
+}
+function remove() {
+  const index = at();
+  if (index < 0) return;
+  const next = steps()[index + 1] || steps()[index - 1];
+  arrange((list) => list.splice(index, 1), next?.id ?? null);
+}
+const commands = {
+  copy: () => (clipboard = { ...steps()[at()] }),
+  paste: () => clipboard && insert(fresh(clipboard)),
+  duplicate: () => insert(fresh(steps()[at()])),
+  toggle: () => arrange((list) => (list[at()].off = !list[at()].off)),
+};
+
+$('addStep').onclick = () => insert(blank());
+$('steps').oncontextmenu = (event) => {
+  event.preventDefault();
+  // Tombol menu di keyboard mengenai daftar, bukan barisnya.
+  const id = event.target.closest('li')?.dataset.id || selected;
+  if (!id) return;
+  select(id);
+  const step = steps()[at()];
+  const still = busy || ['note', 'endif'].includes(step.action);
+  menu(event.clientX, event.clientY, [
+    ['Coba langkah ini', () => run(at(), true), still, 'play'],
+    ['Jalankan dari sini', () => run(at(), false), still, 'fast-forward'],
+    null,
+    ['Tambah di bawah', () => insert(blank()), locked(), 'plus'],
+    ['Duplikat', commands.duplicate, locked(), 'copy'],
+    ['Salin', commands.copy, false, 'copy'],
+    ['Tempel di bawah', commands.paste, !clipboard || locked(), 'clipboard-text'],
+    null,
+    [step.off ? 'Nyalakan' : 'Matikan', commands.toggle, locked(), step.off ? 'eye' : 'eye-slash'],
+    ['Hapus', remove, locked(), 'trash'],
+  ]);
+};
+$('steps').onkeydown = (event) => {
+  const index = at();
+  const key = event.key.toLowerCase();
+  const move = { arrowdown: 1, arrowup: -1 }[key];
+  if (index < 0) {
+    if (!move || !steps().length) return;
+    event.preventDefault();
+    return select(steps()[0].id);
+  }
+  const act = event.ctrlKey ? { c: commands.copy, v: commands.paste, d: commands.duplicate }[key] : key === 'delete' && remove;
+  if (move && event.altKey) {
+    const to = index + move;
+    if (to >= 0 && to < steps().length) arrange((list) => list.splice(to, 0, ...list.splice(index, 1)));
+  } else if (move) select(steps()[index + move]?.id ?? selected);
+  else if (act) act();
+  else return;
+  event.preventDefault();
+};
+
+/** Klik memilih, seret memindahkan. */
+$('steps').onpointerdown = (event) => {
+  const id = event.target.closest('li')?.dataset.id;
+  if (!id || event.button !== 0 || event.target.closest('button')) return;
+  select(id);
+  const list = $('steps');
+  list.focus({ preventScroll: true });
+  if (locked()) return;
+  const start = event.clientY;
+  let to = null;
+  const rows = () => [...list.children];
+  const clear = () => rows().forEach((li) => li.classList.remove('drop-before', 'drop-after'));
+  const move = (e) => {
+    if (to === null && Math.abs(e.clientY - start) < 5) return;
+    const box = list.getBoundingClientRect();
+    if (e.clientY < box.top + 20) list.scrollTop -= 12;
+    if (e.clientY > box.bottom - 20) list.scrollTop += 12;
+    to = rows().findIndex((li) => e.clientY < li.getBoundingClientRect().top + li.offsetHeight / 2);
+    if (to < 0) to = steps().length;
+    clear();
+    if (to < steps().length) rows()[to].classList.add('drop-before');
+    else rows().at(-1).classList.add('drop-after');
+  };
+  const end = (apply) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', cancel);
+    window.removeEventListener('keydown', escape, true);
+    clear();
+    const from = steps().findIndex((s) => s.id === id);
+    if (!apply || to === null || to === from || to === from + 1) return;
+    arrange((all) => all.splice(to > from ? to - 1 : to, 0, ...all.splice(from, 1)));
+  };
+  const up = () => end(true);
+  const cancel = () => end(false);
+  const escape = (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    end(false);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', cancel);
+  window.addEventListener('keydown', escape, true);
+};
+
+/** Editor langkah terpilih, di bawah daftar. */
+function drawEditor() {
+  const step = steps()[at()];
+  const box = $('editor');
+  if (!step) return box.replaceChildren();
+  const [, needs, valueLabel] = acts()[step.action] || ['', false, ''];
+  const save = (key, value, redraw) => {
+    remember(`${step.id} ${key}`);
+    // Isi langkah lama (misalnya pesan Berhenti) bukan teks tanda berhasil, dan batas waktunya sering terlalu pendek.
+    if (key === 'action' && value === 'publish') Object.assign(step, { value: '', timeout: Math.max(60, step.timeout), label: step.action === 'halt' ? 'Publikasikan' : step.label });
+    step[key] = value;
+    delete results[step.id];
+    later('steps');
+    drawSteps();
+    if (redraw) drawEditor();
+  };
+  const input = (label, key, props = {}, tag = 'input') =>
+    el('label', {}, label, el(tag, { value: step[key], spellcheck: false, oninput: (e) => save(key, e.target.value), ...props }));
+  const choice = (label, key, list) =>
+    el('label', {}, label, el('select', { onchange: (e) => save(key, e.target.value, true) },
+      ...Object.entries(list).map(([value, name]) => el('option', { value, textContent: name, selected: step[key] === value }))));
+  const check = (label, key) =>
+    el('label', {}, el('input', { type: 'checkbox', checked: step[key], onchange: (e) => save(key, e.target.checked) }), label);
+
+  /** Angka desimal: panah mengubah 0.1, dengan Shift 1. `store` menerima teks yang sudah berubah. */
+  const number = (label, key, min, max, store) => input(label, key, { inputMode: 'decimal', oninput: (e) => store(e.target.value), onkeydown: (e) => {
+    const by = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+    const now = Number(e.target.value.trim().replace(',', '.'));
+    if (!by || Number.isNaN(now)) return;
+    e.preventDefault();
+    const next = Math.min(max, Math.max(min, now + by * (e.shiftKey ? 1 : 0.1)));
+    e.target.value = String(Math.round(next * 100) / 100);
+    store(e.target.value);
+  }, onblur: (e) => (e.target.value = step[key]) });
+  const NUDGE = 'Panah atas/bawah mengubah 0.1 detik. Dengan Shift, 1 detik.';
+
+  const parts = [];
+  const extra = [];
+  const failed = results[step.id]?.state === 'fail' ? results[step.id].text : '';
+  if (failed) extra.push(el('p', { className: 'error', textContent: failed }));
+  extra.push(hint(el('button', { type: 'button', className: 'only shut', onclick: closeEditor }, icon('x')), 'Tutup isian', 'Perubahan sudah tersimpan sendiri. Escape atau klik area kosong juga menutup.'));
+  parts.push(el('div', { className: 'pair' }, choice('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]]))), input('Nama langkah', 'label')));
+  if (needs) {
+    const pick = hint(el('button', { type: 'button', className: 'only', disabled: busy, onclick: () => pickFor(step) }, icon('crosshair')),
+      `Pilih di ${DEVICE()}`, onPhone() ? 'Klik tombol ini, lalu klik elemennya di tab Layar HP. HP tidak ikut terketuk.' : 'Klik tombol ini, lalu klik elemennya di jendela Chrome. Sasarannya terisi sendiri.');
+    pick.dataset.pick = '';
+    showReading([pick]);
+    parts.push(el('div', {}, el('label', {}, needs === 'boleh' ? 'Sasaran (boleh kosong)' : 'Sasaran', el('div', { className: 'target' },
+      el('input', { value: step.target, spellcheck: false, ariaLabel: 'Sasaran', oninput: (e) => save('target', e.target.value) }), pick))));
+    const list = options[step.id];
+    if (list) {
+      parts.push(el('label', {}, 'Pilihan lain untuk elemen yang sama', el('select', { onchange: (e) => {
+        const { by, target } = list[e.target.value];
+        save('by', by);
+        save('target', target, true);
+      } }, ...list.map((c, i) => el('option', { value: i, textContent: `${c.label}: ${c.target}`, selected: c.target === step.target && c.by === step.by })))));
+    }
+    parts.push(el('div', { className: 'pair' }, choice('Cari dengan', 'by', onPhone() ? PHONE_BY : BY), number('Batas menunggu (detik)', 'timeout', 0.1, 1800, (text) => {
+      const value = Number(text.trim().replace(',', '.'));
+      if (value > 0) save('timeout', Math.min(1800, Math.max(0.1, value)));
+    })), el('p', { className: 'hint', textContent: NUDGE }));
+    if (onPhone() && step.by !== 'point') parts.push(input('Paling dekat di bawah teks (boleh kosong)', 'near'));
+  }
+  if (step.action === 'delay') {
+    parts.push(number(valueLabel, 'value', 0, 600, (text) => save('value', text)), el('p', { className: 'hint', textContent: NUDGE }));
+  } else if (valueLabel) {
+    parts.push(input(valueLabel, 'value', step.action === 'type' ? { rows: 3 } : {}, step.action === 'type' ? 'textarea' : 'input'));
+    if (['open', 'type', 'upload'].includes(step.action) && !onPhone()) {
+      parts.push(el('p', { className: 'hint', textContent: 'Variabel: {{fanspage}} {{video}} {{caption}} {{link}} {{hashtag}} {{teks_tombol}}' }));
+    }
+  }
+  if (onPhone() && needs) parts.push(el('p', { className: 'hint', textContent: 'Variabel: {{caption}} {{caption_pendek}} {{awal_caption}} {{link}} {{hashtag}} {{teks_tombol}} {{kata_kunci}} {{judul}} {{awal_judul}}' }));
+  if (!['note', 'endif'].includes(step.action)) {
+    const checks = el('div', { className: 'checks' });
+    if (needs && !['if', 'halt'].includes(step.action)) checks.append(check('Lewati bila tidak ditemukan', 'optional'));
+    checks.append(check('Matikan', 'off'));
+    parts.push(checks);
+  }
+  box.replaceChildren(...extra, el('fieldset', { disabled: locked() }, ...parts));
+}
+
+function setTarget(id, list) {
+  const current = steps().find((s) => s.id === id);
+  if (!current) return 'Langkahnya sudah dihapus.';
+  remember();
+  options[id] = list;
+  Object.assign(current, { by: list[0].by, target: list[0].target });
+  delete results[id];
+  dirty.steps = true;
+  return `Sasaran dipilih: ${list[0].target}`;
+}
+
+/** Sasaran yang mungkin untuk satu elemen HP. Teks yang juga dipakai elemen di atasnya tidak ditawarkan, karena yang teratas yang akan terpilih. */
+function targetsAt(nodes, node, at) {
+  const plain = (text) => text.split(/\s+/).join(' ').trim().toLowerCase();
+  const first = (test) => nodes.find(test) === node;
+  const list = [];
+  for (const text of node ? new Set([node.text, node.desc]) : []) {
+    if (text && first((n) => [n.text, n.desc].some((t) => plain(t) === plain(text)))) list.push({ label: 'Teks persis', by: 'text', target: text });
+  }
+  if (node?.id && first((n) => n.id === node.id)) list.push({ label: 'ID elemen', by: 'id', target: node.id });
+  return [...list, { label: 'Titik di layar', by: 'point', target: at }];
+}
+
+// ---------- Layar HP ----------
+/** Layar hanya dikirim dari HP selama tabnya terbuka. `of` adalah akun yang layarnya sedang tampil. */
+const view = { state: 'mati', of: null, turn: 0, since: 0, error: '', still: null };
+let plugged = true;
+const mirror = createMirror($('live'), {
+  size: (width, height) => view.still || $('screen').style.setProperty('--shape', width / height),
+  error: (text) => notice(text, 'fail'),
+  ended: () => {
+    // Putus setelah lama tampil biasanya kabel goyang, jadi disambung lagi sendiri.
+    const steady = Date.now() - view.since > 10000;
+    Object.assign(view, { state: steady ? 'mati' : 'gagal', error: 'Sambungan layar HP terputus.' });
+    drawScreen();
+    if (steady) setTimeout(followScreen, 1500);
+  },
+});
+
+/** Menyalakan dan mematikan layar berurutan, supaya perintah lama tidak mematikan sambungan baru. */
+let lane = Promise.resolve();
+/** Samakan sambungan layar dengan tab, akun, dan mode ringkas yang sekarang. */
+function followScreen() {
+  const wanted = tab === 'screen' && onPhone() && !document.body.classList.contains('compact') ? data.current : null;
+  if (view.of && view.of !== wanted) {
+    view.turn++;
+    Object.assign(view, { state: 'mati', of: null });
+    mirror.stop();
+    endStill();
+    drawScreen();
+    lane = lane.then(() => invoke('mirror_stop'));
+    return followScreen();
+  }
+  if (!wanted || view.state !== 'mati') return;
+  const mine = ++view.turn;
+  Object.assign(view, { state: 'menyambung', of: wanted });
+  drawScreen();
+  lane = lane.then(() => mine === view.turn && connect(mine));
+}
+async function connect(mine) {
+  try {
+    await mirror.start();
+    if (mine !== view.turn) return;
+    Object.assign(view, { state: 'tampil', since: Date.now() });
+  } catch (error) {
+    if (mine !== view.turn) return;
+    Object.assign(view, { state: 'gagal', error: String(error) });
+  }
+  drawScreen();
+}
+
+function drawScreen() {
+  const live = view.state === 'tampil';
+  const still = view.still;
+  $('screen').classList.toggle('off', !live && !still?.shot);
+  // Ketukan tidak sengaja bisa mengacaukan tugas yang sedang berjalan atau layar yang sedang dibaca.
+  $('screen').classList.toggle('held', running || !!still);
+  if (running || still) $('live').blur();
+  $('live').tabIndex = running || still ? -1 : 0;
+  $('still').hidden = !still?.shot;
+  $('still').classList.toggle('pick', !!still?.pick);
+  $('keys').hidden = !!still;
+  $('stillKeys').hidden = !still;
+  $('screenAgain').disabled = !!still?.reading;
+  for (const button of $('keys').children) button.disabled = !live || running;
+  const wait = still ? still.reading : view.state === 'menyambung';
+  $('stage').classList.toggle('wait', !!wait);
+  $('loading').hidden = !wait;
+  if (wait) $('loading').lastElementChild.textContent = still ? 'Membaca layar HP…' : 'Menyambungkan layar HP…';
+  showReading();
+  $('screenRetry').hidden = view.state !== 'gagal' || !!still?.shot;
+  const text = still ? still.text : running ? 'Tugas sedang berjalan. Layar ini hanya bisa dilihat sampai selesai.'
+    : { mati: '', menyambung: 'Menyambungkan layar HP…', gagal: view.error, tampil: 'Klik, geser, gulir, dan ketik langsung di layar ini. Ctrl+V menempel teks dari PC.' }[view.state];
+  if ($('screenNote').textContent !== text) $('screenNote').textContent = text;
+  $('screenNote').classList.toggle('error', still ? !!still.failed : view.state === 'gagal' && !running);
+}
+/** Tombol pilih ikut berputar selama layar HP dibaca, supaya kliknya terlihat diterima. */
+function showReading(buttons = document.querySelectorAll('[data-pick]')) {
+  for (const button of buttons) {
+    const wait = !!view.still?.reading && view.still.pick;
+    if (button.classList.contains('wait') === wait) continue;
+    button.classList.toggle('wait', wait);
+    setIcon(button, wait ? 'circle-notch' : 'crosshair');
+  }
+}
+$('screenRetry').onclick = () => {
+  view.state = 'mati';
+  followScreen();
+};
+for (const [id, name] of [['keyBack', 'kembali'], ['keyHome', 'beranda'], ['keyRecent', 'terakhir']]) $(id).onclick = () => {
+  mirror.press(name);
+  $('live').focus();
+};
+
+/** Bekukan layar HP dan tandai elemen langkah ini; dengan `pick`, klik memilih sasaran baru. */
+async function phoneScreen(step, pick) {
+  if (document.body.classList.contains('compact')) await compact(false);
+  if (tab !== 'screen') showTab('screen');
+  if (view.still?.reading && view.still.step.id === step.id && view.still.pick === pick) return;
+  view.still = { step, pick, shot: null };
+  await readStill();
+}
+function endStill() {
+  if (!view.still) return;
+  view.still = null;
+  $('still').querySelector('img').removeAttribute('src');
+  if ($('live').width) $('screen').style.setProperty('--shape', $('live').width / $('live').height);
+  drawScreen();
+}
+function placeBox(box, rect) {
+  const image = $('still').querySelector('img');
+  box.hidden = !rect;
+  if (!rect) return;
+  const [x, y] = [100 / image.naturalWidth, 100 / image.naturalHeight];
+  Object.assign(box.style, { left: `${rect[0] * x}%`, top: `${rect[1] * y}%`, width: `${(rect[2] - rect[0]) * x}%`, height: `${(rect[3] - rect[1]) * y}%` });
+}
+/** Pembacaan yang belum selesai. HP hanya bisa dibaca satu kali dalam satu waktu. */
+let reading = Promise.resolve();
+async function readStill() {
+  const still = view.still;
+  const { step, pick } = still;
+  const image = $('still').querySelector('img');
+  Object.assign(still, { shot: null, reading: true, failed: false, text: 'Membaca layar HP, beberapa detik…' });
+  placeBox($('screenHover'));
+  placeBox($('screenHit'));
+  drawScreen();
+  try {
+    await reading;
+    if (view.still !== still) return;
+    const job = invoke('capture', { step });
+    reading = job.catch(() => {});
+    const made = await job;
+    if (view.still !== still) return;
+    image.src = made.image;
+    await image.decode();
+    if (view.still !== still) return;
+    $('screen').style.setProperty('--shape', image.naturalWidth / image.naturalHeight);
+    still.shot = made;
+    placeBox($('screenHit'), made.hit);
+    const state = step.by === 'point' || !step.target.trim() ? '' : made.hit ? 'Elemen langkah ini ditandai oranye.' : 'Elemen langkah ini tidak ada di layar sekarang.';
+    still.text = [made.error, state, pick && 'Klik elemennya di gambar ini. HP tidak ikut terketuk.'].filter(Boolean).join(' ');
+  } catch (error) {
+    if (view.still !== still) return;
+    Object.assign(still, { failed: true, text: String(error) });
+  }
+  still.reading = false;
+  drawScreen();
+}
+$('screenAgain').onclick = readStill;
+$('stillEnd').onclick = endStill;
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !view.still || !$('menu').hidden || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  endStill();
+});
+{
+  const image = $('still').querySelector('img');
+  const under = (event) => {
+    const box = image.getBoundingClientRect();
+    const [x, y] = [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height];
+    const [px, py] = [x * image.naturalWidth, y * image.naturalHeight];
+    const size = ({ rect: [a, b, c, d] }) => (c - a) * (d - b);
+    const node = view.still.shot.nodes.filter((n) => (n.text || n.desc || n.id) && n.rect[0] <= px && px < n.rect[2] && n.rect[1] <= py && py < n.rect[3]).sort((a, b) => size(a) - size(b))[0];
+    return { node, at: `${(x * 100).toFixed(1)}, ${(y * 100).toFixed(1)}` };
+  };
+  image.draggable = false;
+  image.onpointermove = (event) => view.still?.pick && view.still.shot && placeBox($('screenHover'), under(event).node?.rect);
+  image.onpointerleave = () => placeBox($('screenHover'));
+  image.onclick = async (event) => {
+    const still = view.still;
+    if (!still?.pick || !still.shot) return;
+    const { node, at } = under(event);
+    notice(setTarget(still.step.id, targetsAt(still.shot.nodes, node, at)), 'ok');
+    endStill();
+    await flush().catch((error) => notice(String(error), 'fail'));
+    render();
+  };
+}
+
+function pickFor(step) {
+  if (onPhone()) return phoneScreen(step, true);
+  work('Klik elemennya di jendela Chrome. Halaman tidak ikut terklik.', async () => {
+    const picked = await invoke('pick');
+    return setTarget(step.id, picked.candidates.map((c) => ({ label: c.label, by: 'xpath', target: c.xpath })));
+  }, true);
+}
+
+function showStep(step) {
+  select(step.id);
+  if (onPhone()) return phoneScreen(step, false);
+  work(`Menandai "${step.label || acts()[step.action][0]}" di Chrome…`, () => invoke('show_step', { step }), true);
+}
+
+function run(from, only) {
+  if (busy) return;
+  if (only) delete results[steps()[from].id];
+  else for (const step of steps().slice(from)) delete results[step.id];
+  drawSteps();
+  running = true;
+  work('Berjalan…', async () => doneText(await invoke('run', { from, only })), true);
+}
+
+const doneText = (text) => (data.hidden && !onPhone() && !text.endsWith('terposting.') ? `${text} Klik Buka Chrome untuk melihatnya.` : text);
+await listen('step', ({ payload }) => {
+  results[payload.id] = payload;
+  drawSteps();
+  if (payload.state === 'fail' && steps().some((s) => s.id === payload.id)) select(payload.id);
+  $('steps').querySelector(`[data-id="${CSS.escape(payload.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+});
+/** Tutup tugas yang dimulai sebelum jendela ini dibuka. */
+async function finish(job) {
+  if (!attached) return;
+  attached = false;
+  notice(job.state === 'ok' ? doneText(job.text) : job.text, job.state);
+  await settle();
+}
+await listen('begin', ({ payload }) => {
+  if (busy) return;
+  results = {};
+  drawSteps();
+  attach(payload);
+});
+await listen('postings', ({ payload }) => {
+  data.postings = payload;
+  showPosts();
+});
+await listen('done', ({ payload }) => finish(payload));
+$('run').onclick = () => run(0, false);
+$('stop').onclick = () => invoke('stop');
+
+// ---------- Log ----------
+const LOGMARK = { ...MARK, start: 'play', end: 'stop' };
+const clock = (time, options) => new Date(time).toLocaleString('id-ID', options);
+const full = { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' };
+let entries = await invoke('read_log');
+
+function logRow(entry) {
+  const start = entry.kind === 'start';
+  const title = entry.step || (start ? 'Mulai' : entry.kind === 'fail' ? 'Gagal' : '');
+  const line = el('p', { className: 'line' }, el('strong', { textContent: title }), title ? ' ' : '', el('span', { className: 'text', textContent: entry.text }));
+  // Baris yang terpotong bisa dibaca utuh di tooltip.
+  hint(line, title || entry.text, [title && entry.text, start && `${clock(entry.time, full)}. ${entry.detail.replace('\n', '. ')}`].filter(Boolean).join('. '));
+  const body = el('div', {}, line);
+  if (!start && entry.detail) body.append(el('p', { className: 'more', textContent: entry.detail }));
+  if (entry.shot) {
+    const button = hint(el('button', { type: 'button', onclick: async () => {
+      try {
+        button.replaceWith(el('img', { src: await invoke('read_shot', { name: entry.shot }), alt: 'Layar saat langkah gagal' }));
+      } catch (error) {
+        notice(String(error), 'fail');
+      }
+    } }, icon('image'), 'Lihat gambar layar'), 'Lihat gambar layar', 'Tampilan Chrome atau HP tepat saat langkah ini gagal.');
+    body.append(button);
+  }
+  return el('li', { className: `on-${entry.kind}` }, el('time', { textContent: clock(entry.time, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }), icon(LOGMARK[entry.kind] || 'minus'), body,
+    el('span', { className: 'took', textContent: start ? '' : `${entry.seconds.toFixed(1)} dtk` }));
+}
+function drawLog() {
+  $('log').replaceChildren(...entries.map(logRow));
+  if (!entries.length) $('log').append(el('li', { className: 'empty', textContent: 'Belum ada catatan. Jalankan tugas atau coba satu langkah.' }));
+  $('log').scrollTop = $('log').scrollHeight;
+}
+const logOpen = () => $('work').classList.contains('logs');
+function showLog(on) {
+  $('work').classList.toggle('logs', on);
+  $('logs').setAttribute('aria-pressed', on);
+  hint($('logs'), on ? 'Tutup log' : 'Log', on ? 'Kembali ke daftar langkah.' : 'Tampilkan catatan lengkap tiap langkah yang sudah dijalankan, termasuk galatnya.');
+  if (on) drawLog();
+  else $('log').replaceChildren();
+}
+$('logs').onclick = () => showLog(!logOpen());
+await listen('log', ({ payload }) => {
+  entries.push(payload);
+  if (entries.length > 1000) entries.shift();
+  if (!logOpen()) return;
+  const list = $('log');
+  // Tidak menggulir sendiri bila catatan lama sedang dibaca.
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  if (entries.length === 1) list.replaceChildren();
+  list.append(logRow(payload));
+  if (atEnd) list.scrollTop = list.scrollHeight;
+});
+$('copyLog').onclick = async () => {
+  const text = entries.map((e) => [`[${clock(e.time, full)}] ${e.kind.toUpperCase()} ${e.step}`.trim(), e.text, e.detail, e.kind === 'start' ? '' : `Lama: ${e.seconds.toFixed(1)} detik`].filter(Boolean).join('\n')).join('\n\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    notice('Log disalin.', 'ok');
+  } catch {
+    notice('Log tidak bisa disalin.', 'fail');
+  }
+};
+$('clearLog').onclick = (event) => {
+  event.stopPropagation();
+  const box = $('clearLog').getBoundingClientRect();
+  menu(box.right - 200, box.bottom + 4, [['Ya, kosongkan log', async () => {
+    await invoke('clear_log');
+    entries = [];
+    drawLog();
+  }, false, 'trash'], ['Batal', () => {}, false, 'x-circle']]);
+};
+
+// ---------- Ringkas dan tray ----------
+function showCompact(on) {
+  document.body.classList.toggle('compact', on);
+  setIcon($('compact'), on ? 'arrows-out-simple' : 'arrows-in-simple');
+  followScreen();
+  $('compact').lastElementChild.textContent = on ? 'Perluas' : 'Ringkas';
+  hint($('compact'), on ? 'Perluas' : 'Ringkas', on ? 'Tampilkan lagi galeri dan isi posting.' : 'Hanya tampilkan daftar tugas di jendela kecil yang selalu di atas, supaya mudah memilih elemen di Chrome.');
+}
+$('compact').onclick = () => compact(!document.body.classList.contains('compact'));
+async function compact(on) {
+  stopFilm();
+  try {
+    await invoke('compact', { on });
+    showCompact(on);
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+}
+
+/** Jendela dihancurkan di tray, jadi yang belum tersimpan di data dititipkan di sini. */
+const PARKED = 'sebelum-tray';
+$('tray').onclick = async () => {
+  try {
+    await flush();
+    const state = { selected, results, options, clipboard, running, log: logOpen(), tab, picked: [...picked], notice: [$('notice').textContent, $('notice').className.replace('notice', '').trim()], history: [...history] };
+    localStorage.setItem(PARKED, JSON.stringify(state));
+    await invoke('to_tray');
+  } catch (error) {
+    localStorage.removeItem(PARKED);
+    notice(String(error), 'fail');
+  }
+};
+
+data = await invoke('load');
+{
+  const { job, compact } = await invoke('session');
+  showCompact(compact);
+  showLog(false);
+  const parked = JSON.parse(localStorage.getItem(PARKED) || 'null');
+  localStorage.removeItem(PARKED);
+  if (parked) {
+    ({ selected, results, options, clipboard } = parked);
+    for (const [id, past] of parked.history) history.set(id, past);
+    notice(...parked.notice);
+    showLog(parked.log);
+    parked.picked.forEach((path) => picked.add(path));
+    showPicked();
+    showTab(parked.tab || 'content');
+  }
+  if (job.running || parked?.running) Object.assign(results, job.results);
+  if (job.running) {
+    attach(job);
+  } else if (parked?.running) notice(job.state === 'ok' ? doneText(job.text) : job.text, job.state);
+}
+render();
+showPosts();
+showSample();
+refresh();
+if (attached) {
+  // Tugas bisa selesai tepat di antara pembacaan pertama dan pemasangan tanda di atas.
+  const { job } = await invoke('session');
+  if (!job.running) await finish(job);
+}
+setInterval(refresh, 4000);
+await loadVideos();
+sync();

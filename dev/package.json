@@ -1,0 +1,8 @@
+{
+  "name": "panel-posting-dev",
+  "private": true,
+  "description": "Hanya alat untuk mode dev Panel Posting. Tidak ikut ke aplikasinya.",
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

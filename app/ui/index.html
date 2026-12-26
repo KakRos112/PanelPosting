@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Panel Posting</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<input id="taskFile" type="file" accept=".json" hidden>
+<header>
+  <div class="who"><strong>Panel Posting</strong><button id="account" aria-haspopup="menu"></button></div>
+  <button id="editAccount" data-icon="pencil-simple" aria-label="Ubah akun" data-tip="Ganti nama, alamat fanspage, atau HP untuk akun yang sedang dipilih.">Ubah akun</button>
+  <button id="newAccount" data-icon="user-plus" aria-label="Tambah akun" data-tip="Fanspage Facebook dengan data Chrome sendiri, TikTok di HP, atau Shopee Video di HP." aria-haspopup="menu">Tambah akun</button>
+  <span id="status" class="status" role="status">Memeriksa…</span>
+  <span class="grow"></span>
+  <button id="openChrome" class="chrome" data-icon="browser" aria-label="Buka Chrome" data-tip="Buka jendela Chrome milik akun ini, misalnya untuk login atau memeriksa hasil.">Buka Chrome</button>
+  <button id="importCookies" class="chrome" data-icon="cookie" aria-label="Impor cookies" data-tip="Masuk ke Facebook memakai cookies dari Chrome lain, tanpa mengetik password.">Impor cookies</button>
+  <button id="closeChrome" class="chrome" data-icon="x-circle" aria-label="Tutup Chrome" data-tip="Tutup jendela Chrome akun ini. Login tetap tersimpan.">Tutup Chrome</button>
+  <button id="theme" class="only" data-icon="moon"></button>
+</header>
+<main>
+  <section id="detail" aria-labelledby="detailTitle">
+    <h1 id="detailTitle">Pilih video di galeri</h1>
+    <p id="product" class="hint"></p>
+    <p id="origin" class="hint" hidden>Isi ini sudah diubah di panel. <button id="revert" class="only" data-icon="arrow-counter-clockwise" aria-label="Pakai lagi dari Rupa Studio" data-tip="Buang perubahan di panel dan kembalikan caption, link, dan hashtag aslinya."></button></p>
+    <fieldset id="fields">
+      <label>Caption <textarea id="caption" rows="6"></textarea></label>
+      <button type="button" class="syntax" data-syntax="{{caption}}"></button>
+      <p class="hint tiktok">Di TikTok, link dibuang dan "link di bawah" menjadi "keranjang kuning".</p>
+      <p class="hint shopee">Di Shopee, "link di bawah" menjadi "produk di video ini". Caption dan hashtag dipendekkan sampai 150 karakter.</p>
+      <button type="button" class="syntax shopee" data-syntax="{{caption_pendek}}"></button>
+      <div class="linked"><label>Link afiliasi <input id="link" spellcheck="false" placeholder="https://s.shopee.co.id/…"></label>
+      <button type="button" class="syntax" data-syntax="{{link}}"></button></div>
+      <label>Hashtag <input id="hashtag" placeholder="#tas #promo"></label>
+      <button type="button" class="syntax" data-syntax="{{hashtag}}"></button>
+      <div class="tiktok"><label>Kata kunci cari produk di TikTok <input id="keyword" spellcheck="false"></label>
+      <button type="button" class="syntax" data-syntax="{{kata_kunci}}"></button></div>
+    </fieldset>
+    <div class="titled"><label><span id="buttonLabel"></span> <textarea id="button" rows="2" spellcheck="false"></textarea></label>
+    <button type="button" class="syntax" data-syntax="{{teks_tombol}}"></button>
+    <p class="hint">Pisahkan pilihan acak dengan <code>|</code>. <span id="sample"></span></p></div>
+  </section>
+
+  <section id="library" aria-label="Konten dan posting">
+    <div class="tabs" role="tablist">
+      <button id="tabContent" role="tab" aria-selected="true" aria-controls="contentPane">Konten</button>
+      <button id="tabPosts" role="tab" aria-selected="false" aria-controls="postsPane">Posting <span id="postCount"></span></button>
+      <button id="tabScreen" class="phone" role="tab" aria-selected="false" aria-controls="screenPane">Layar HP</button>
+    </div>
+    <div id="contentPane" class="pane" role="tabpanel" aria-labelledby="tabContent">
+      <div class="bar">
+        <input id="search" type="search" placeholder="Cari video atau produk" aria-label="Cari video atau produk">
+        <select id="group" aria-label="Folder"></select>
+        <select id="only" aria-label="Status"><option value="">Semua status</option><option value="none">Belum ke akun ini</option><option value="any">Sudah ke akun ini</option></select>
+        <button id="reload" class="only" data-icon="arrows-clockwise" aria-label="Muat ulang" data-tip="Baca ulang isi folder dan ambil data terbaru dari Rupa Studio."></button>
+        <button id="folder" class="only" data-icon="folder-open" aria-label="Ganti folder" data-tip="Pilih folder lain sebagai sumber video."></button>
+      </div>
+      <p class="hint"><span id="libraryNote"></span> <span id="rupa" class="status" role="status"></span></p>
+      <div id="pickBar" class="bar" hidden>
+        <strong id="pickCount"></strong>
+        <button id="postNow" class="main" data-icon="paper-plane-tilt" aria-label="Posting sekarang" data-tip="Pilih tujuan, lalu posting video yang dicentang mulai sekarang.">Posting sekarang</button>
+        <button id="postLater" data-icon="calendar-plus" aria-label="Jadwalkan" data-tip="Tentukan tujuan, jam mulai, dan jeda antar video.">Jadwalkan</button>
+        <span class="grow"></span>
+        <button id="pickAll" data-icon="check-square" aria-label="Pilih semua" data-tip="Centang semua video yang sedang tampil.">Semua</button>
+        <button id="pickNone" data-icon="x" aria-label="Batal pilih" data-tip="Hapus semua centang.">Batal</button>
+      </div>
+      <div id="gallery"></div>
+    </div>
+    <div id="postsPane" class="pane" role="tabpanel" aria-labelledby="tabPosts" hidden>
+      <div id="postPlace" class="chips" role="group" aria-label="Saring platform"></div>
+      <div id="postFilter" class="chips" role="group" aria-label="Saring status"></div>
+      <p class="hint">Jadwal berjalan selama panel terbuka atau di tray, dan PC tidak tidur.</p>
+      <ol id="posts" aria-label="Daftar posting"></ol>
+    </div>
+    <div id="screenPane" class="pane" role="tabpanel" aria-labelledby="tabScreen" hidden>
+      <p id="screenNote" class="hint" role="status"></p>
+      <div id="stage">
+        <div id="screen">
+          <canvas id="live" tabindex="0" aria-label="Layar HP, bisa diklik dan diketik"></canvas>
+          <div id="still" hidden><img alt="Gambar layar HP"><i id="screenHit" hidden></i><i id="screenHover" hidden></i></div>
+        </div>
+        <div id="loading" data-icon="circle-notch" aria-hidden="true" hidden><span></span></div>
+        <button id="screenRetry" data-icon="arrows-clockwise" aria-label="Sambungkan lagi" data-tip="Coba tampilkan layar HP sekali lagi." hidden>Sambungkan lagi</button>
+      </div>
+      <div id="keys" class="bar">
+        <button id="keyBack" class="only" data-icon="arrow-u-up-left" aria-label="Kembali" data-tip="Tombol Kembali di HP. Klik kanan di layar juga bisa."></button>
+        <button id="keyHome" class="only" data-icon="house" aria-label="Beranda" data-tip="Tombol Beranda di HP."></button>
+        <button id="keyRecent" class="only" data-icon="squares-four" aria-label="Aplikasi terakhir" data-tip="Daftar aplikasi yang terakhir dibuka di HP."></button>
+      </div>
+      <div id="stillKeys" class="bar" hidden>
+        <button id="screenAgain" data-icon="arrows-clockwise" aria-label="Ambil ulang" data-tip="Baca lagi layar HP yang sekarang. Perlu sekitar 5 detik.">Ambil ulang</button>
+        <button id="stillEnd" data-icon="x" aria-label="Kembali ke layar langsung" data-tip="Tutup gambar ini tanpa mengubah sasaran (Escape).">Layar langsung</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="resizer" role="separator" aria-orientation="vertical" aria-label="Lebar daftar langkah" data-tip="Seret untuk mengatur lebar. Klik dua kali untuk mengembalikan." tabindex="0"></div>
+  <section id="work" aria-labelledby="workTitle">
+    <div class="bar">
+      <h1 id="workTitle">Tugas</h1>
+      <select id="task" aria-label="Tugas"></select>
+      <button id="taskMenu" class="only" data-icon="dots-three-vertical" aria-label="Kelola tugas" data-tip="Buat, ganti nama, duplikat, atau hapus tugas." aria-haspopup="menu"></button>
+      <button id="compact" data-icon="arrows-in-simple" aria-label="Ringkas" data-tip=""><span>Ringkas</span></button>
+      <button id="tray" data-icon="tray-arrow-down" aria-label="Ke tray" data-tip="Sembunyikan panel ke ikon kecil di dekat jam dan lepaskan memorinya. Tugas tetap berjalan. Klik ikonnya untuk membuka lagi.">Ke tray</button>
+    </div>
+    <div class="bar">
+      <button id="run" class="only main" data-icon="play" aria-label="Jalankan tugas" data-tip="Jalankan semua langkah dari awal untuk video yang dipilih, lalu berhenti sebelum memublikasikan."></button>
+      <button id="stop" class="only danger" data-icon="stop" aria-label="Hentikan" data-tip="Hentikan pekerjaan yang sedang berjalan." hidden></button>
+      <button id="hidden" class="only toggle chrome" data-icon="monitor" aria-label="Tampilan Chrome" data-tip=""></button>
+      <button id="logs" class="toggle" data-icon="scroll" aria-label="Log" data-tip="" aria-pressed="false">Log</button>
+      <span class="grow"></span>
+      <button id="copyLog" data-icon="copy" aria-label="Salin log" data-tip="Salin seluruh log sebagai teks, misalnya untuk dikirim saat minta bantuan.">Salin</button>
+      <button id="clearLog" data-icon="trash" aria-label="Kosongkan log" data-tip="Hapus semua catatan log. Tugas dan langkah tidak berubah.">Kosongkan</button>
+      <button id="undo" class="only" data-icon="arrow-u-up-left" aria-label="Urungkan" data-tip="Batalkan perubahan langkah yang terakhir (Ctrl+Z)."></button>
+      <button id="redo" class="only" data-icon="arrow-u-up-right" aria-label="Ulangi" data-tip="Kembalikan perubahan yang tadi diurungkan (Ctrl+Y)."></button>
+      <button id="lock" class="only toggle" data-icon="lock-key-open" aria-label="Kunci langkah" data-tip=""></button>
+      <button id="addStep" class="only" data-icon="plus" aria-label="Tambah langkah" data-tip="Sisipkan langkah baru di bawah langkah yang dipilih."></button>
+    </div>
+    <p id="notice" class="notice" role="status">Jalankan dan Coba selalu berhenti sebelum Publish.</p>
+    <div class="steps-head" aria-hidden="true"><span>No</span><span>Aksi</span><span>Langkah</span><span></span><span></span></div>
+    <ol id="steps" role="listbox" aria-label="Langkah" tabindex="0"></ol>
+    <div id="editor"></div>
+    <ol id="log" aria-label="Log langkah" tabindex="0"></ol>
+  </section>
+</main>
+
+<div id="tip" role="tooltip" hidden><strong></strong><span></span></div>
+<menu id="menu" role="menu" hidden></menu>
+
+<dialog id="nameDialog"><form method="dialog">
+  <h2></h2>
+  <label id="nameLabel"><span></span> <input id="nameInput" spellcheck="false"></label>
+  <label id="fromLabel">Isi awal <select id="fromInput"></select></label>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate  data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan isian ini lalu tutup.">Simpan</button></div>
+</form></dialog>
+
+<dialog id="postDialog"><form method="dialog">
+  <h2></h2>
+  <p id="postWhat"></p>
+  <fieldset id="postTo"><legend>Tujuan, dikerjakan bergiliran dari atas ke bawah</legend><div id="targets"></div></fieldset>
+  <label id="postTimeLabel">Jam mulai <input id="postTime" type="datetime-local"></label>
+  <div id="postGap" class="pair">
+    <label>Jeda paling cepat (menit) <input id="gapLow" type="number" min="1" max="1440"></label>
+    <label>Jeda paling lama (menit) <input id="gapHigh" type="number" min="1" max="1440"></label>
+  </div>
+  <label id="postAgainLabel" class="warn"><input id="postAgain" type="checkbox"> <span></span></label>
+  <p class="hint" id="postHint"></p>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa memposting.">Batal</button><button class="main" value="ok" data-icon="paper-plane-tilt" aria-label="Posting" data-tip=""><span></span></button></div>
+</form></dialog>
+
+<dialog id="shotDialog"><form method="dialog">
+  <h2>Layar saat posting berakhir</h2>
+  <p id="shotNote"></p>
+  <img id="shotImage" alt="Layar saat posting berakhir">
+  <div class="bar end"><button value="cancel" data-icon="x" aria-label="Tutup" data-tip="Tutup gambar.">Tutup</button></div>
+</form></dialog>
+
+<dialog id="accountDialog"><form method="dialog">
+  <h2></h2>
+  <label>Nama <input id="accountName" required></label>
+  <label id="pageLabel"><span></span> <input id="accountPage" spellcheck="false"></label>
+  <div id="phoneLabel"><button type="button" id="readUser" data-icon="device-mobile" aria-label="Ambil dari HP" data-tip="Membuka profil aplikasinya di HP yang dipilih, lalu membaca username yang sedang login."><span>Ambil dari HP</span></button><label>HP <select id="accountPhone"></select></label>
+  <p class="hint">Username dicek di HP sebelum tugas berjalan, supaya video tidak masuk ke akun lain.</p></div>
+  <div id="chromePaths" hidden>
+    <span class="hint">Folder data Chrome akun ini</span>
+    <div class="path"><code id="profilePath"></code><button type="button" id="copyProfile" class="only"></button><button type="button" id="openProfile" class="only" data-icon="folder-open" aria-label="Buka folder" data-tip="Buka folder ini di File Explorer."></button></div>
+    <span class="hint">Program Chrome</span>
+    <div class="path"><code id="programPath"></code><button type="button" id="copyProgram" class="only"></button></div>
+    <p id="profileNote" class="hint"></p>
+  </div>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate  data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan isian ini lalu tutup.">Simpan</button></div>
+</form></dialog>
+
+<dialog id="cookieDialog"><form method="dialog">
+  <h2>Impor cookies Facebook</h2>
+  <p>Ekspor dari Chrome yang sudah login (format JSON), lalu tempel atau pilih filenya. Setelah itu jangan logout di Chrome lama.</p>
+  <textarea id="cookieText" rows="9" spellcheck="false" autocomplete="off" aria-label="Cookies"></textarea>
+  <label>Atau pilih file <input id="cookieFile" type="file" accept=".json,.txt"></label>
+  <p class="hint">Cookies setara akses penuh ke akunmu. Panel tidak menyimpan teksnya, hanya memasukkannya ke Chrome akun ini. Hapus file ekspornya setelah selesai.</p>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate  data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="download-simple" aria-label="Impor" data-tip="Masukkan cookies ini ke Chrome akun yang sedang dipilih.">Impor</button></div>
+</form></dialog>
+</body>
+</html>

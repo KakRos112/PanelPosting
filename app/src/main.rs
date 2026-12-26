@@ -1,0 +1,1058 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod adb;
+mod cdp;
+mod chrome;
+mod cookies;
+mod log;
+mod mirror;
+mod phone;
+mod posting;
+mod runner;
+mod rupa;
+mod screen;
+mod share;
+mod store;
+mod template;
+#[cfg(test)]
+mod tests;
+mod view;
+mod window;
+
+use log::{Entry, Log};
+use posting::{New, Posting, Status};
+use runner::{Done, Driver, Published, Runner};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use mirror::Mirror;
+use store::{Account, Content, Data, Step, Store, Task};
+use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+
+struct App {
+    dir: PathBuf,
+    store: Mutex<Store>,
+    adb: adb::Adb,
+    /// Layar HP yang sedang tampil di panel
+    mirror: Mutex<Option<Arc<Mirror>>>,
+    /// Satu pekerjaan Chrome atau HP dalam satu waktu.
+    working: Mutex<()>,
+    stop: AtomicBool,
+    job: Mutex<Job>,
+    log: Mutex<Log>,
+    view: Mutex<view::View>,
+    /// Jendelanya sengaja dihancurkan; aplikasi tidak boleh ikut berhenti.
+    in_tray: AtomicBool,
+}
+
+/// Tugas terakhir, dicatat supaya jendela yang dibuka lagi dari tray bisa menampilkannya.
+#[derive(Serialize, Clone, Default)]
+struct Job {
+    running: bool,
+    /// Nama video bila ini posting dari antrean
+    title: String,
+    results: BTreeMap<String, Value>,
+    text: String,
+    /// ok, fail, atau kosong bila dihentikan
+    state: &'static str,
+}
+type Shared<'a> = State<'a, App>;
+
+impl App {
+    fn data(&self) -> Data {
+        self.store.lock().unwrap().data.clone()
+    }
+
+    fn change(&self, edit: impl FnOnce(&mut Data) -> Result<(), String>) -> Result<Data, String> {
+        let mut store = self.store.lock().unwrap();
+        edit(&mut store.data)?;
+        store.save()?;
+        Ok(store.data.clone())
+    }
+
+    fn busy(&self) -> Result<MutexGuard<'_, ()>, String> {
+        let guard = self.working.try_lock().map_err(|_| "Masih ada pekerjaan lain berjalan.".to_string())?;
+        self.stop.store(false, Ordering::SeqCst);
+        Ok(guard)
+    }
+
+    fn account(&self) -> Result<Account, String> {
+        let data = self.data();
+        data.accounts.into_iter().find(|a| a.id == data.current).ok_or_else(|| "Pilih akun dulu.".into())
+    }
+
+    /// Layar HP yang sedang tampil, untuk HP tertentu bila disebut.
+    fn live(&self, serial: Option<&str>) -> Option<Arc<Mirror>> {
+        let mirror = self.mirror.lock().unwrap().clone()?;
+        (mirror.alive() && serial.is_none_or(|s| s == mirror.serial)).then_some(mirror)
+    }
+
+    /// Akun yang dipilih, bila memakai Chrome.
+    fn chrome(&self) -> Result<Account, String> {
+        self.account().and_then(|a| if a.kind.is_empty() { Ok(a) } else { Err("Akun ini memakai HP, bukan Chrome.".into()) })
+    }
+
+    /// Ubah satu posting, simpan ke disk, lalu kabari tampilan.
+    fn posting(&self, handle: &AppHandle, id: &str, edit: impl FnOnce(&mut Posting)) -> Result<(), String> {
+        let data = self.change(|d| {
+            edit(d.postings.iter_mut().find(|p| p.id == id).ok_or("Posting tidak ditemukan.")?);
+            Ok(())
+        })?;
+        postings_changed(handle, &data);
+        Ok(())
+    }
+
+    fn note(&self, handle: &AppHandle, entry: Entry) {
+        let entry = Entry { time: log::now(), ..entry };
+        self.log.lock().unwrap().add(entry.clone());
+        let _ = handle.emit("log", entry);
+    }
+
+    fn profile(&self, account: &Account) -> PathBuf {
+        self.dir.join("chrome").join(&account.id)
+    }
+
+    fn saved_profile(&self, id: &str) -> Result<PathBuf, String> {
+        let data = self.data();
+        let account = data.accounts.iter().find(|a| a.id == id).ok_or("Akun tidak ditemukan.")?;
+        Ok(self.profile(account))
+    }
+}
+
+#[tauri::command(async)]
+fn load(app: Shared) -> Data {
+    app.data()
+}
+
+/// Simpan isi posting satu video dan pola teks tombol.
+#[tauri::command(async)]
+fn save_content(app: Shared, video: String, content: Content, button: String) -> Result<Data, String> {
+    app.change(|d| {
+        d.draft.button = button;
+        if !video.is_empty() {
+            d.set_content(video, content);
+        }
+        Ok(())
+    })
+}
+
+/// Buang perubahan di panel, kembali memakai isi dari Rupa Studio.
+#[tauri::command(async)]
+fn revert_content(app: Shared, video: String) -> Result<Data, String> {
+    app.change(|d| {
+        d.contents.remove(&video);
+        Ok(())
+    })
+}
+
+/// Ambil produk terbaru dari Rupa Studio. Hasilnya true bila ada yang berubah.
+#[tauri::command(async)]
+fn sync_rupa(app: Shared) -> Result<bool, String> {
+    let list = rupa::fetch()?;
+    if app.store.lock().unwrap().data.rupa == list {
+        return Ok(false);
+    }
+    app.change(|d| {
+        d.rupa = list;
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+#[tauri::command(async)]
+fn select_video(app: Shared, video: String) -> Result<Data, String> {
+    app.change(|d| {
+        d.draft.video = video;
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+fn save_steps(app: Shared, task: String, steps: Vec<Step>) -> Result<Data, String> {
+    app.change(|d| {
+        d.open_task(&task)?.steps = steps;
+        Ok(())
+    })
+}
+
+/// Tugas baru untuk jenis akun yang dipilih: kosong, salinan tugas lain (`from`), atau "bawaan". Langsung dibuka.
+#[tauri::command(async)]
+fn add_task(app: Shared, name: String, from: String) -> Result<Data, String> {
+    let _one = app.busy()?;
+    let name = task_name(&name)?;
+    app.change(|d| {
+        let mut steps = match from.as_str() {
+            "" => Vec::new(),
+            "bawaan" => store::starter(&d.kind()).1,
+            id => d.task(id)?.steps.clone(),
+        };
+        steps.iter_mut().for_each(|s| s.id = store::id());
+        d.task = store::id();
+        d.tasks.push(Task { id: d.task.clone(), name, kind: d.kind(), steps, ..Default::default() });
+        Ok(())
+    })
+}
+
+/// Simpan satu tugas, atau semua bila `id` kosong, ke file pilihan pengguna. `None` bila dibatalkan.
+#[tauri::command(async)]
+fn export_tasks(window: tauri::WebviewWindow, app: Shared, id: String) -> Result<Option<String>, String> {
+    let data = app.data();
+    let tasks: Vec<&Task> = data.tasks.iter().filter(|t| id.is_empty() || t.id == id).collect();
+    let name = match tasks[..] {
+        [] => return Err("Tugas tidak ditemukan.".into()),
+        [task] => share::file_name(&task.name),
+        _ => share::file_name("Panel Posting"),
+    };
+    let text = share::pack(&tasks)?;
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let Some(path) = share::ask_path(owner, &name)? else { return Ok(None) };
+    std::fs::write(&path, text).map_err(|e| format!("File tidak bisa disimpan: {e}"))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Tambahkan tugas dari isi file ekspor. Mengembalikan data baru serta nama dan jenis tugas yang masuk.
+#[tauri::command(async)]
+fn import_tasks(app: Shared, text: String) -> Result<(Data, Vec<[String; 2]>), String> {
+    let _one = app.busy()?;
+    let mut names = Vec::new();
+    let data = app.change(|d| {
+        names = share::unpack(d, &text)?;
+        Ok(())
+    })?;
+    Ok((data, names))
+}
+
+fn task_name(name: &str) -> Result<String, String> {
+    Some(name.trim().to_string()).filter(|n| !n.is_empty()).ok_or_else(|| "Nama tugas masih kosong.".into())
+}
+
+#[tauri::command(async)]
+fn rename_task(app: Shared, id: String, name: String) -> Result<Data, String> {
+    let name = task_name(&name)?;
+    app.change(|d| {
+        d.task(&id)?.name = name;
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+fn lock_task(app: Shared, id: String, locked: bool) -> Result<Data, String> {
+    app.change(|d| {
+        d.task(&id)?.locked = locked;
+        Ok(())
+    })
+}
+
+/// Mode jalan tanpa jendela. Chrome yang sedang terbuka langsung mengikuti, juga di tengah tugas.
+#[tauri::command(async)]
+fn set_hidden(app: Shared, hidden: bool) -> Result<Data, String> {
+    let data = app.change(|d| {
+        d.hidden = hidden;
+        Ok(())
+    })?;
+    if let Some(port) = app.chrome().ok().and_then(|a| chrome::running(&app.profile(&a))) {
+        window::place(port, hidden)?;
+    }
+    Ok(data)
+}
+
+#[tauri::command(async)]
+fn select_task(app: Shared, id: String) -> Result<Data, String> {
+    let _one = app.busy()?;
+    app.change(|d| {
+        d.task = d.task(&id)?.id.clone();
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+fn delete_task(app: Shared, id: String) -> Result<Data, String> {
+    let _one = app.busy()?;
+    app.change(|d| {
+        if d.tasks.iter().filter(|t| t.kind == d.kind()).count() < 2 {
+            return Err("Ini satu-satunya tugas. Buat tugas lain dulu.".into());
+        }
+        d.open_task(&id)?;
+        d.tasks.retain(|t| t.id != id);
+        d.align();
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+fn save_account(app: Shared, mut account: Account) -> Result<Data, String> {
+    let _one = app.busy()?;
+    if account.name.trim().is_empty() {
+        return Err("Nama akun masih kosong.".into());
+    }
+    if !account.kind.is_empty() {
+        account.page = account.page.trim().trim_start_matches('@').to_lowercase();
+    }
+    match account.kind.as_str() {
+        "" if !runner::facebook(&account.page) => return Err("Alamat fanspage harus https:// di facebook.com.".into()),
+        "tiktok" | "shopee" if account.serial.is_empty() => return Err("Pilih HP-nya dulu. Sambungkan kabel USB bila belum muncul.".into()),
+        "tiktok" | "shopee" if account.page.is_empty() || account.page.contains(char::is_whitespace) => {
+            return Err(format!("Isi username {}-nya, misalnya @namaakun.", phone::app(&account.kind).name));
+        }
+        "" | "tiktok" | "shopee" => {}
+        _ => return Err("Jenis akun tidak dikenal.".into()),
+    }
+    app.change(|d| {
+        match d.accounts.iter_mut().find(|a| a.id == account.id) {
+            Some(old) => *old = account,
+            None => {
+                let new = Account { id: store::id(), ..account };
+                d.current = new.id.clone();
+                d.accounts.push(new);
+            }
+        }
+        d.align();
+        Ok(())
+    })
+}
+
+/// Letak Google Chrome dan folder data akun ini, untuk ditampilkan di dialog akun.
+#[tauri::command(async)]
+fn chrome_paths(app: Shared, id: String) -> Result<Value, String> {
+    let dir = app.saved_profile(&id)?;
+    let program = chrome::program();
+    Ok(json!({ "program": program.as_ref().ok(), "error": program.as_ref().err(), "profile": dir, "made": dir.is_dir() }))
+}
+
+#[tauri::command(async)]
+fn open_profile(app: Shared, id: String) -> Result<(), String> {
+    let dir = app.saved_profile(&id)?;
+    if !dir.is_dir() {
+        return Err("Foldernya belum ada. Buka Chrome akun ini dulu.".into());
+    }
+    let windows = std::env::var_os("WINDIR").ok_or("Folder Windows tidak ditemukan.")?;
+    std::process::Command::new(PathBuf::from(windows).join("explorer.exe")).arg(dir).spawn().map(|_| ()).map_err(|e| format!("Folder tidak bisa dibuka: {e}"))
+}
+
+#[tauri::command(async)]
+fn select_account(app: Shared, id: String) -> Result<Data, String> {
+    let _one = app.busy()?;
+    app.change(|d| {
+        if !d.accounts.iter().any(|a| a.id == id) {
+            return Err("Akun tidak ditemukan.".into());
+        }
+        d.current = id;
+        d.align();
+        Ok(())
+    })
+}
+
+#[derive(Serialize, Default)]
+struct Login {
+    /// Keadaan HP bila akunnya memakai HP; sisanya hanya untuk Chrome
+    phone: Option<adb::Phone>,
+    open: bool,
+    /// ID akun Facebook bila cookies loginnya ada
+    user: Option<String>,
+}
+
+/// Dibaca berkala oleh tampilan. Hanya melihat, tidak menyentuh halaman.
+#[tauri::command(async)]
+fn status(app: Shared) -> Result<Login, String> {
+    let account = app.account()?;
+    if !account.kind.is_empty() {
+        let found = app.adb.phones()?.into_iter().find(|p| p.serial == account.serial);
+        return Ok(Login { phone: Some(found.unwrap_or_default()), ..Default::default() });
+    }
+    let Some(port) = chrome::running(&app.profile(&account)) else { return Ok(Login::default()) };
+    let user = chrome::browser(port).and_then(|mut b| cookies::user(&mut b)).unwrap_or(None);
+    Ok(Login { open: true, user, phone: None })
+}
+
+/// HP yang tersambung USB, untuk dipilih di dialog akun.
+#[tauri::command(async)]
+fn phones(app: Shared) -> Result<Vec<adb::Phone>, String> {
+    app.adb.phones()
+}
+
+/// Username yang sedang login di TikTok atau Shopee di HP ini.
+#[tauri::command(async)]
+fn phone_user(app: Shared, serial: String, kind: String) -> Result<String, String> {
+    let _one = app.busy()?;
+    let serial = app.adb.ready(&serial)?.serial;
+    app.adb.wake(&serial)?;
+    phone::Phone { app: phone::app(&kind), adb: &app.adb, serial: &serial, video: "", stop: &app.stop, live: &|| None }.user()
+}
+
+/// Kata kunci bawaan dari judul produk video ini.
+#[tauri::command(async)]
+fn keyword(app: Shared, video: String) -> String {
+    phone::keyword(&app.data().title(&video))
+}
+
+#[derive(Serialize)]
+struct Capture {
+    /// Data URL
+    image: String,
+    nodes: Vec<screen::Node>,
+    /// Alasan elemen tidak terbaca; gambarnya tetap bisa dipakai untuk memilih titik.
+    error: String,
+    /// Elemen yang sekarang cocok dengan langkahnya
+    hit: Option<[i32; 4]>,
+}
+
+/// Gambar dan elemen layar HP, untuk memilih atau memeriksa sasaran satu langkah.
+#[tauri::command(async)]
+fn capture(app: Shared, step: Step) -> Result<Capture, String> {
+    let _one = app.busy()?;
+    let (account, data) = (app.account()?, app.data());
+    let serial = app.adb.ready(&account.serial)?.serial;
+    app.adb.wake(&serial)?;
+    let image = picture(&app.adb.screenshot(&serial)?);
+    let (nodes, error) = match screen::read(&app.adb, &serial) {
+        Ok(nodes) => (nodes, String::new()),
+        Err(error) => (Vec::new(), error),
+    };
+    let video = &data.draft.video;
+    let step = filled(&step, &phone::vars(phone::app(&data.kind()), &data.content(video), &data.title(video), ""));
+    let hit = step.ok().and_then(|s| screen::find(&nodes, &s.by, &s.target, &s.near).map(|n| n.rect));
+    Ok(Capture { image, nodes, error, hit })
+}
+
+/// Mulai kirim layar HP akun yang dipilih ke tampilan.
+#[tauri::command(async)]
+fn mirror_start(app: Shared, frames: Channel<InvokeResponseBody>) -> Result<(), String> {
+    let mut slot = app.mirror.lock().unwrap();
+    *slot = None;
+    let serial = app.adb.ready(&app.account()?.serial)?.serial;
+    let show = move |packet| frames.send(InvokeResponseBody::Raw(packet)).is_ok();
+    *slot = Some(Arc::new(Mirror::start(&app.adb, &serial, show, copy_to_pc)?));
+    Ok(())
+}
+
+/// Samakan bingkai jendela dengan tema yang dipilih.
+#[tauri::command]
+fn set_theme(window: tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+    window.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light })).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn mirror_stop(app: Shared) {
+    *app.mirror.lock().unwrap() = None;
+}
+
+/// Ketukan dan tombol dari ui/mirror.js.
+#[tauri::command(async)]
+fn mirror_send(app: Shared, request: Request) -> Result<(), String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Pesan layar tidak valid.".into());
+    };
+    app.live(None).ok_or("Layar HP sedang mati.")?.send(bytes)
+}
+
+/// Ctrl+V di layar HP: tempel isi clipboard PC.
+#[tauri::command(async)]
+fn mirror_paste(app: Shared) -> Result<(), String> {
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).map_err(|_| "Clipboard PC tidak berisi teks.")?;
+    app.live(None).ok_or("Layar HP sedang mati.")?.paste(&text, false)
+}
+
+/// Teks yang disalin di HP ikut masuk ke clipboard PC.
+fn copy_to_pc(text: String) {
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        if !clipboard.get_text().is_ok_and(|now| now == text) {
+            let _ = clipboard.set_text(text);
+        }
+    }
+}
+
+/// Sasaran langkah HP boleh berisi variabel.
+fn filled(step: &Step, vars: &template::Vars) -> Result<Step, String> {
+    Ok(Step { target: template::fill(&step.target, vars, &[])?, near: template::fill(&step.near, vars, &[])?, ..step.clone() })
+}
+
+fn picture(bytes: &[u8]) -> String {
+    use base64::Engine;
+    let kind = if is_png(bytes) { "png" } else { "jpeg" };
+    format!("data:image/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG")
+}
+
+#[tauri::command(async)]
+fn open_chrome(app: Shared) -> Result<(), String> {
+    let _one = app.busy()?;
+    let dir = app.profile(&app.chrome()?);
+    let port = chrome::open(&dir, &[])?;
+    let mut page = chrome::page(port)?;
+    let mut runner = Runner { cdp: &mut page, stop: &app.stop, allowed: runner::site };
+    let now = runner.agent("page()").unwrap_or(Value::Null);
+    if !runner::facebook(now["url"].as_str().unwrap_or("")) {
+        runner.navigate(chrome::HOME)?;
+    }
+    window::place(port, false)?;
+    runner.cdp.call("Page.bringToFront", json!({})).map(|_| ())
+}
+
+#[tauri::command(async)]
+fn close_chrome(app: Shared) -> Result<(), String> {
+    let _one = app.busy()?;
+    chrome::close(&app.profile(&app.chrome()?))
+}
+
+#[tauri::command(async)]
+fn import_cookies(app: Shared, text: String) -> Result<String, String> {
+    let _one = app.busy()?;
+    let list = cookies::parse(&text)?;
+    drop(text);
+    let port = chrome::open(&app.profile(&app.chrome()?), &[])?;
+    // Facebook bisa meminta verifikasi, jadi jendelanya harus terlihat.
+    window::place(port, false)?;
+    let mut page = chrome::page(port)?;
+    let mut browser = chrome::browser(port)?;
+    cookies::replace(&mut page, &mut browser, &list)?;
+    let mut runner = Runner { cdp: &mut page, stop: &app.stop, allowed: runner::site };
+    runner.navigate(chrome::HOME)?;
+    runner.rest(Duration::from_secs(2))?;
+    let now = runner.agent("page()")?;
+    let url = now["url"].as_str().unwrap_or("");
+    if url.contains("/checkpoint") || url.contains("two_step") {
+        return Err("Facebook meminta verifikasi. Selesaikan di jendela Chrome yang terbuka.".into());
+    }
+    match cookies::user(&mut browser)? {
+        Some(user) if now["password"] != true && !url.contains("/login") => Ok(format!("Berhasil masuk, ID {user}.")),
+        _ => Err("Facebook menolak cookies ini. Ekspor ulang selagi masih login, atau login manual di Chrome.".into()),
+    }
+}
+
+#[derive(Serialize)]
+struct Video {
+    path: String,
+    name: String,
+    /// Nama subfolder, misalnya nama fanspage
+    group: String,
+    time: u64,
+}
+
+/// Video di folder konten dan subfoldernya, terbaru dulu.
+#[tauri::command(async)]
+fn videos(app: Shared) -> Result<Vec<Video>, String> {
+    let root = PathBuf::from(app.data().folder);
+    let read = |dir: &PathBuf| std::fs::read_dir(dir).map(|list| list.flatten().map(|e| e.path()).collect::<Vec<_>>());
+    let mut files = read(&root).map_err(|_| format!("Folder {} tidak bisa dibuka.", root.display()))?;
+    let inner: Vec<PathBuf> = files.iter().filter(|p| p.is_dir()).filter_map(|p| read(p).ok()).flatten().collect();
+    files.extend(inner);
+    files.retain(|p| p.is_file() && p.extension().is_some_and(|e| ["mp4", "mov", "m4v", "webm"].contains(&e.to_string_lossy().to_lowercase().as_str())));
+    let text = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let mut list: Vec<Video> = files
+        .iter()
+        .map(|p| Video {
+            path: p.display().to_string(),
+            name: text(p.file_name()),
+            group: p.parent().filter(|d| **d != root).map(|d| text(d.file_name())).unwrap_or_default(),
+            time: p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_millis() as u64),
+        })
+        .collect();
+    list.sort_by_key(|v| std::cmp::Reverse(v.time));
+    Ok(list)
+}
+
+/// Tampilan hanya boleh membaca file di folder konten.
+fn allow_folder(handle: &tauri::AppHandle, folder: &str) -> Result<(), String> {
+    handle.asset_protocol_scope().allow_directory(folder, true).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn set_folder(handle: tauri::AppHandle, app: Shared, folder: String) -> Result<Data, String> {
+    let folder = folder.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
+    let path = PathBuf::from(&folder);
+    if !path.is_absolute() || !path.is_dir() || path.parent().is_none() {
+        return Err("Folder tidak ditemukan. Tulis lokasi lengkap, misalnya D:\\Konten\\Siap Posting.".into());
+    }
+    allow_folder(&handle, &folder)?;
+    app.change(|d| {
+        d.folder = folder;
+        Ok(())
+    })
+}
+
+/// Contoh teks tombol dari pola, tanpa mencatatnya sebagai terpakai.
+#[tauri::command(async)]
+fn sample(app: Shared, text: String) -> Result<String, String> {
+    let data = app.data();
+    template::fill(&template::choices(&text), &template::Vars::new(), data.used.get(&data.current).map_or(&[], |u| u))
+}
+
+#[tauri::command(async)]
+fn stop(app: Shared) {
+    app.stop.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command(async)]
+fn pick(app: Shared) -> Result<Value, String> {
+    let _one = app.busy()?;
+    let port = chrome::running(&app.profile(&app.chrome()?)).ok_or("Buka Chrome dulu.")?;
+    window::place(port, false)?;
+    let mut page = chrome::page(port)?;
+    Runner { cdp: &mut page, stop: &app.stop, allowed: runner::site }.pick()
+}
+
+#[derive(Serialize)]
+struct Session {
+    job: Job,
+    compact: bool,
+}
+
+/// Keadaan yang tidak tersimpan di data, dibaca saat jendela dibuka.
+#[tauri::command(async)]
+fn session(app: Shared) -> Session {
+    let compact = app.view.lock().unwrap().compact;
+    Session { job: app.job.lock().unwrap().clone(), compact }
+}
+
+/// Tunjukkan elemen sasaran satu langkah di Chrome.
+#[tauri::command(async)]
+fn show_step(app: Shared, step: Step) -> Result<String, String> {
+    let _one = app.busy()?;
+    let port = chrome::running(&app.profile(&app.chrome()?)).ok_or("Buka Chrome dulu.")?;
+    window::place(port, false)?;
+    let mut page = chrome::page(port)?;
+    page.call("Page.bringToFront", json!({}))?;
+    Runner { cdp: &mut page, stop: &app.stop, allowed: runner::site }.show(&step)
+}
+
+#[tauri::command(async)]
+fn read_log(app: Shared) -> Vec<Entry> {
+    app.log.lock().unwrap().list.clone()
+}
+
+#[tauri::command(async)]
+fn clear_log(app: Shared) -> Result<(), String> {
+    app.log.lock().unwrap().clear()
+}
+
+/// Gambar layar dari langkah yang gagal, sebagai data URL.
+#[tauri::command(async)]
+fn read_shot(app: Shared, name: String) -> Result<String, String> {
+    if !name.strip_suffix(".jpg").or(name.strip_suffix(".png")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+        return Err("Nama gambar tidak valid.".into());
+    }
+    let bytes = std::fs::read(app.dir.join("gagal").join(name)).map_err(|_| "Gambarnya sudah tidak ada.")?;
+    Ok(picture(&bytes))
+}
+
+/// Satu kali jalan: coba-coba dari daftar langkah, atau satu posting dari antrean.
+struct Work {
+    account: Account,
+    task: Task,
+    video: String,
+    content: Content,
+    title: String,
+    button: String,
+    from: usize,
+    only: bool,
+    /// ID posting. Tanpa ini tombol Publish tidak pernah ditekan.
+    posting: Option<String>,
+}
+
+/// Jalankan dari langkah `from`; `only` berarti satu langkah itu saja. Selalu berhenti sebelum Publish.
+#[tauri::command(async)]
+fn run(handle: AppHandle, app: Shared, from: usize, only: bool) -> Result<String, String> {
+    let one = app.busy()?;
+    let (account, mut data) = (app.account()?, app.data());
+    let used = data.used.get(&account.id).cloned().unwrap_or_default();
+    let button = template::fill(&template::choices(&data.draft.button), &template::Vars::new(), &used)?;
+    let id = data.task.clone();
+    let task = data.task(&id)?.clone();
+    let (content, title) = (data.content(&data.draft.video), data.title(&data.draft.video));
+    execute(&handle, &app, one, Work { account, task, video: data.draft.video, content, title, button, from, only, posting: None })
+}
+
+fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -> Result<String, String> {
+    let title = work.posting.as_ref().map_or(String::new(), |_| work.video_name());
+    let job = Job { running: true, title, ..Default::default() };
+    *app.job.lock().unwrap() = job.clone();
+    let _ = handle.emit("begin", job);
+    view::tell(handle, "berjalan");
+    let begun = Instant::now();
+    let done = run_steps(handle, app, &work);
+    if let Some(id) = &work.posting {
+        close_posting(handle, app, id, &done);
+    }
+    let (text, state) = match &done {
+        Ok(text) => (text.clone(), "ok"),
+        Err(text) if text == "Dihentikan." || text.starts_with(UNCLEAR) => (text.clone(), ""),
+        Err(text) => (text.clone(), "fail"),
+    };
+    view::tell(handle, &text);
+    // Galat langkah sudah punya barisnya sendiri; di sini cukup galat yang terjadi sebelum langkah pertama.
+    let (failed, any) = {
+        let results = &app.job.lock().unwrap().results;
+        (results.values().any(|r| r["state"] == "fail"), !results.is_empty())
+    };
+    let last = if failed { "Tugas berhenti karena ada langkah yang gagal.".into() } else { text.clone() };
+    let kind = if state == "fail" { "fail" } else { "end" };
+    // Mencoba satu langkah cukup dicatat oleh langkahnya.
+    if !(work.only && any) {
+        app.note(handle, Entry { kind: kind.into(), text: last, seconds: begun.elapsed().as_secs_f64(), ..Default::default() });
+    }
+    {
+        let mut job = app.job.lock().unwrap();
+        *job = Job { running: false, text, state, results: std::mem::take(&mut job.results), title: std::mem::take(&mut job.title) };
+    }
+    drop(one);
+    let _ = handle.emit("done", app.job.lock().unwrap().clone());
+    done
+}
+
+const UNCLEAR: &str = "Perlu dicek: ";
+
+impl Work {
+    fn video_name(&self) -> String {
+        std::path::Path::new(&self.video).file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+}
+
+fn run_steps(handle: &AppHandle, app: &App, work: &Work) -> Result<String, String> {
+    let Work { account, task, button, from, only, .. } = work;
+    let video = work.video_name();
+    let what = match (&work.posting, *only, *from) {
+        (Some(_), ..) => "posting".into(),
+        (_, true, _) => format!("coba langkah {}", from + 1),
+        (_, _, 0) => "semua langkah".into(),
+        _ => format!("mulai dari langkah {}", from + 1),
+    };
+    app.note(handle, Entry {
+        kind: "start".into(),
+        text: format!("{}: {what}", task.name),
+        detail: format!("Akun: {}\nVideo: {}", account.name, if video.is_empty() { "belum dipilih" } else { &video }),
+        ..Default::default()
+    });
+    if !account.kind.is_empty() {
+        let serial = app.adb.ready(&account.serial)?.serial;
+        app.adb.wake(&serial)?;
+        let vars = phone::vars(phone::app(&account.kind), &work.content, &work.title, button);
+        let live = || app.live(Some(&serial));
+        let mut phone = phone::Phone { app: phone::app(&account.kind), adb: &app.adb, serial: &serial, video: &work.video, stop: &app.stop, live: &live };
+        // Mulai dari tengah berarti melanjutkan layar yang sekarang, jadi halamannya tidak boleh berpindah.
+        if *from == 0 && !only {
+            let begun = Instant::now();
+            let found = phone.verify(&account.page);
+            let (kind, text) = match &found {
+                Ok(text) => ("ok", text),
+                Err(text) => (if app.stop.load(Ordering::SeqCst) { "stop" } else { "fail" }, text),
+            };
+            app.note(handle, Entry { kind: kind.into(), step: "Cek akun".into(), text: text.clone(), seconds: begun.elapsed().as_secs_f64(), ..Default::default() });
+            found?;
+        }
+        return walk(handle, app, work, &vars, &mut phone);
+    }
+    let vars: template::Vars = [
+        ("fanspage", account.page.trim()),
+        ("video", work.video.trim()),
+        ("caption", work.content.caption.trim()),
+        ("link", work.content.link.trim()),
+        ("hashtag", work.content.hashtag.trim()),
+        ("teks_tombol", button),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .into();
+
+    let port = chrome::open(&app.profile(account), if app.data().hidden { &[window::AWAY] } else { &[] })?;
+    // Dibaca ulang: pilihannya bisa berubah selama Chrome sedang dibuka.
+    window::place(port, app.data().hidden)?;
+    let mut page = chrome::page(port)?;
+    walk(handle, app, work, &vars, &mut Runner { cdp: &mut page, stop: &app.stop, allowed: runner::site })
+}
+
+/// Jalankan langkahnya satu per satu, di Chrome atau di HP.
+fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runner: &mut dyn Driver) -> Result<String, String> {
+    let Work { account, task, button, .. } = work;
+    let (from, only) = (work.from, work.only);
+    let (video, phone) = (work.video_name(), !account.kind.is_empty());
+    let ends = store::sections(&task.steps)?;
+    let mut skip = 0;
+    let tell = |id: &str, state: &str, text: &str| {
+        let result = json!({ "id": id, "state": state, "text": text });
+        app.job.lock().unwrap().results.insert(id.into(), result.clone());
+        let _ = handle.emit("step", result);
+    };
+    for (index, step) in task.steps.iter().enumerate().skip(from).take(if only { 1 } else { usize::MAX }) {
+        if index < skip || ["note", "endif"].contains(&step.action.as_str()) {
+            continue;
+        }
+        if step.off && !only {
+            // Mematikan "Bila muncul" mematikan seluruh bagiannya.
+            skip = ends.get(&index).copied().unwrap_or(skip);
+            continue;
+        }
+        tell(&step.id, "run", "Berjalan…");
+        let begun = Instant::now();
+        let value = template::fill(&step.value, vars, &[]);
+        let ready = if phone { filled(step, vars) } else { Ok(step.clone()) };
+        let note = |kind: &str, text: &str, detail: String, shot: String| {
+            let name = if step.label.is_empty() { &step.action } else { &step.label };
+            let seconds = begun.elapsed().as_secs_f64();
+            app.note(handle, Entry { time: 0, kind: kind.into(), step: format!("{}. {name}", index + 1), text: text.into(), detail, seconds, shot });
+        };
+        let done = match (step.action.as_str(), &work.posting) {
+            ("publish", None) => Ok(Done::Halt(format!("Siap. Periksa di {}. Belum dipublikasikan.", if phone { "HP" } else { "Chrome" }))),
+            ("publish", Some(id)) => {
+                let mut before = || app.posting(handle, id, |p| p.status = Status::Publishing);
+                match value.clone().and_then(|sign| runner.press(ready.as_ref()?, sign.trim(), &mut before)) {
+                    Ok(result) => {
+                        let (status, text) = match result {
+                            Published::Sure(text) => (Status::Posted, text),
+                            Published::Unclear(text) => (Status::Check, text),
+                        };
+                        let shot = keep_shot(app, runner).unwrap_or_default();
+                        // Status dicatat dulu; sesudah tombolnya ditekan, tidak ada yang boleh membuatnya tampak belum diposting.
+                        app.posting(handle, id, |p| (p.status, p.note, p.shot, p.done) = (status, text.clone(), shot.clone(), log::now()))?;
+                        if status == Status::Check {
+                            note("halt", &text, describe(ready.as_ref().unwrap_or(step), &value, runner), shot);
+                            tell(&step.id, "halt", &text);
+                            return Err(format!("{UNCLEAR}{text}"));
+                        }
+                        note("ok", &text, String::new(), shot);
+                        tell(&step.id, "ok", &text);
+                        // Langkah sesudah Publikasikan tidak dijalankan.
+                        return Ok(format!("{video} terposting."));
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            _ => value.clone().and_then(|value| runner.act(ready.as_ref()?, &value)),
+        };
+        match done {
+            Ok(Done::Ok(text)) => {
+                if work.posting.is_none() && step.action == "type" && step.value.contains("teks_tombol") {
+                    app.change(|d| {
+                        if template::has_choice(&template::choices(&d.draft.button)) {
+                            let list = d.used.entry(account.id.clone()).or_default();
+                            list.retain(|t| t != button);
+                            list.push(button.clone());
+                        }
+                        Ok(())
+                    })?;
+                }
+                note("ok", &text, String::new(), String::new());
+                tell(&step.id, "ok", &text)
+            }
+            Ok(Done::Skipped(text)) => {
+                if step.action == "if" {
+                    skip = ends.get(&index).copied().unwrap_or(skip);
+                }
+                note("skip", &text, describe(ready.as_ref().unwrap_or(step), &value, runner), String::new());
+                tell(&step.id, "skip", &text)
+            }
+            Ok(Done::Halt(text)) => {
+                note("halt", &text, String::new(), String::new());
+                tell(&step.id, "halt", &text);
+                return if work.posting.is_some() { Err(format!("Berhenti di langkah {} sebelum Publish.", index + 1)) } else { Ok(text) };
+            }
+            Err(_) if app.stop.load(Ordering::SeqCst) => {
+                note("stop", "Dihentikan di langkah ini.", String::new(), String::new());
+                tell(&step.id, "stop", "Dihentikan di langkah ini.");
+                return Err("Dihentikan.".into());
+            }
+            Err(error) => {
+                let mut text = error;
+                let shot = keep_shot(app, runner);
+                note("fail", &text, describe(ready.as_ref().unwrap_or(step), &value, runner), shot.clone().unwrap_or_default());
+                if let (Some(id), Some(shot)) = (&work.posting, &shot) {
+                    app.posting(handle, id, |p| p.shot = shot.clone())?;
+                }
+                if shot.is_some() {
+                    text = format!("{text} Gambar layarnya ada di Log.");
+                }
+                tell(&step.id, "fail", &text);
+                return Err(format!("{}: {text}", step.label));
+            }
+        }
+    }
+    if work.posting.is_some() { Err("Tugas selesai tanpa menekan Publish.".into()) } else { Ok("Selesai.".into()) }
+}
+
+/// Pastikan posting tidak tertinggal berstatus berjalan.
+fn close_posting(handle: &AppHandle, app: &App, id: &str, done: &Result<String, String>) {
+    let text = done.as_ref().err().cloned().unwrap_or_default();
+    let _ = app.posting(handle, id, |p| {
+        let status = match p.status {
+            Status::Running => Status::Failed,
+            Status::Publishing => Status::Check,
+            _ => return,
+        };
+        (p.status, p.done) = (status, log::now());
+        p.note = if text == "Dihentikan." { "Dihentikan sebelum Publish ditekan.".into() } else { text };
+    });
+}
+
+fn postings_changed(handle: &AppHandle, data: &Data) {
+    let _ = handle.emit("postings", &data.postings);
+}
+
+#[tauri::command(async)]
+fn add_postings(handle: AppHandle, app: Shared, new: New) -> Result<Data, String> {
+    let data = app.change(|d| {
+        // Dikerjakan di salinan supaya galat di tengah tidak meninggalkan sebagian.
+        let mut next = d.clone();
+        posting::add(&mut next, new, log::now())?;
+        *d = next;
+        Ok(())
+    })?;
+    postings_changed(&handle, &data);
+    Ok(data)
+}
+
+#[tauri::command(async)]
+fn set_posting(handle: AppHandle, app: Shared, id: String, action: String, time: Option<u64>) -> Result<Data, String> {
+    let data = app.change(|d| posting::act(d, &id, &action, time, log::now()))?;
+    postings_changed(&handle, &data);
+    Ok(data)
+}
+
+/// Kerjakan posting yang jamnya sudah tiba, satu per satu. Jalan terus selama aplikasi hidup, juga di tray.
+fn schedule(handle: AppHandle) {
+    let app = handle.state::<App>();
+    let mut last = 0;
+    loop {
+        let now = log::now();
+        // Lompatan waktu berarti aplikasi baru dibuka atau PC baru bangun.
+        if now.saturating_sub(last) > 120_000 {
+            let mut any = false;
+            let changed = app.change(|d| {
+                any = (last == 0 && posting::recover(d, now)) | posting::miss(d, now);
+                Ok(())
+            });
+            if let (true, Ok(data)) = (any, changed) {
+                postings_changed(&handle, &data);
+            }
+        }
+        last = now;
+        let next = posting::due(&app.store.lock().unwrap().data, now).cloned();
+        if let Some((item, one)) = next.and_then(|item| app.busy().ok().map(|one| (item, one))) {
+            start_posting(&handle, &app, one, item);
+            last = log::now();
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+fn start_posting(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, item: Posting) {
+    let ready = || {
+        let mut data = app.data();
+        // Bisa saja dibatalkan atau diubah tepat sebelum ini.
+        let item = data.postings.iter().find(|p| p.id == item.id && p.status == Status::Waiting && p.time <= log::now()).cloned();
+        let Some(item) = item else { return Ok(None) };
+        let account = data.accounts.iter().find(|a| a.id == item.account).cloned().ok_or("Akunnya sudah dihapus.")?;
+        let task = data.task(&item.task).map_err(|_| "Tugasnya sudah dihapus.")?.clone();
+        posting::check(&task)?;
+        // Data dev adalah salinan; memposting dari sana bisa menggandakan posting panel yang asli.
+        if tauri::is_dev() && (!account.kind.is_empty() || runner::facebook(&account.page)) {
+            return Err("Mode dev tidak memposting. Pakai Panel Posting yang asli.".into());
+        }
+        if !std::path::Path::new(&item.video).is_file() {
+            return Err("File videonya sudah tidak ada.".to_string());
+        }
+        Ok(Some(Work { account, task, video: item.video, content: item.content, title: item.title, button: item.button, from: 0, only: false, posting: Some(item.id) }))
+    };
+    match ready() {
+        Ok(None) => {}
+        Ok(Some(work)) => {
+            // Bila statusnya tidak bisa disimpan, jangan memposting.
+            if app.posting(handle, &item.id, |p| (p.status, p.note, p.shot) = (Status::Running, String::new(), String::new())).is_ok() {
+                let _ = execute(handle, app, one, work);
+            }
+        }
+        Err(text) => {
+            app.note(handle, Entry { kind: "fail".into(), text: format!("Posting {}: {text}", item.video), ..Default::default() });
+            let _ = app.posting(handle, &item.id, |p| (p.status, p.note, p.done) = (Status::Failed, text, log::now()));
+        }
+    }
+}
+
+/// Keterangan langkah untuk log: apa yang dicari, isinya, dan halaman saat itu.
+fn describe(step: &Step, value: &Result<String, String>, runner: &mut dyn Driver) -> String {
+    let mut lines = vec![format!("Aksi: {}", step.action)];
+    if !step.target.is_empty() {
+        lines.push(format!("Sasaran ({}): {}", step.by, step.target));
+        lines.push(format!("Batas menunggu: {} detik", step.timeout));
+    }
+    if let Some(value) = value.as_ref().ok().filter(|v| !v.is_empty()) {
+        lines.push(format!("Isi: {value}"));
+    }
+    lines.extend(runner.place());
+    lines.join("\n")
+}
+
+/// Nama file gambar layar yang disimpan.
+fn keep_shot(app: &App, runner: &mut dyn Driver) -> Option<String> {
+    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    let dir = app.dir.join("gagal");
+    std::fs::create_dir_all(&dir).ok()?;
+    let shot = runner.shot().ok()?;
+    let name = format!("{time}.{}", if is_png(&shot) { "png" } else { "jpg" });
+    std::fs::write(dir.join(&name), shot).ok()?;
+    Some(name)
+}
+
+/// Folder `tools\scrcpy` di samping exe; saat pengembangan, di folder proyek. Tanpa folder ini hanya fitur HP yang tidak jalan.
+fn tools_dir() -> PathBuf {
+    let inside = |dir: &std::path::Path| dir.join("tools").join("scrcpy");
+    let exe = std::env::current_exe().unwrap_or_default();
+    let found = exe.ancestors().skip(1).map(inside).find(|d| d.join("adb.exe").is_file());
+    found.unwrap_or_else(|| inside(exe.parent().unwrap_or(&exe)))
+}
+
+/// Folder data di samping exe; saat pengembangan, di folder proyek.
+fn data_dir() -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("PANEL_DATA") {
+        return Ok(dir.into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let parent = exe.parent().ok_or("Lokasi aplikasi tidak dikenal.")?;
+    let root = exe.ancestors().find(|d| d.join("app").join("Cargo.toml").is_file()).unwrap_or(parent);
+    Ok(root.join("data"))
+}
+
+fn main() {
+    let mut builder = tauri::Builder::default();
+    if std::env::var_os("PANEL_DATA").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            view::show(app);
+        }));
+    }
+    builder
+        .on_page_load(|webview, _| view::watch_frame(&webview.window()))
+        .setup(|app| {
+            let dir = data_dir()?;
+            let store = Store::open(dir.clone())?;
+            // Folder yang sedang tidak ada (misalnya drive dilepas) tidak boleh menghalangi aplikasi terbuka.
+            let _ = allow_folder(app.handle(), &store.data.folder);
+            let log = Mutex::new(Log::open(dir.join("log.jsonl")));
+            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), job: Default::default(), view: Default::default(), in_tray: AtomicBool::new(false) });
+            view::tray(app)?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || schedule(handle));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_account, chrome_paths, open_profile, select_account, status, phones, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste,
+            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, session, show_step, read_log, clear_log, read_shot, view::compact, view::to_tray
+        ])
+        .build(tauri::generate_context!())
+        .expect("Panel Posting gagal dibuka")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                *app.state::<App>().mirror.lock().unwrap() = None;
+            }
+            // `code` kosong berarti jendela terakhir hilang, bukan perintah Keluar.
+            if let RunEvent::ExitRequested { code: None, api, .. } = event {
+                if app.state::<App>().in_tray.load(Ordering::SeqCst) {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
