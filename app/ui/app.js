@@ -13,6 +13,7 @@ const ACTIONS = {
   key: ['Tekan tombol', false, 'Enter, Escape, Tab, ArrowDown, ArrowUp'],
   delay: ['Jeda', false, 'Detik'],
   publish: ['Publikasikan', true, 'Teks tanda berhasil (boleh kosong)'],
+  close: ['Tutup browser', false, ''],
   halt: ['Berhenti', false, 'Pesan'],
   note: ['Pemisah', false, ''],
 };
@@ -24,6 +25,7 @@ const PHONE_ACTIONS = {
   app: ['Buka aplikasi', false, ''],
   click: ['Ketuk', true, ''],
   type: ['Isi teks', 'boleh', 'Teks'],
+  product: ['Pilih produk yang cocok', true, 'Nama produk yang dicari'],
   wait: ['Tunggu muncul', true, ''],
   key: ['Tekan tombol', false, 'Enter, Tutup keyboard, Kembali, Beranda'],
   scroll: ['Gulir', false, 'Bawah atau Atas'],
@@ -31,6 +33,8 @@ const PHONE_ACTIONS = {
   if: ['Bila muncul, jalankan bagian ini', true, ''],
   endif: ['Akhir bagian', false, ''],
   publish: ['Publikasikan', true, 'Teks tanda berhasil'],
+  close: ['Tutup aplikasi', false, ''],
+  home: ['Ke beranda HP', false, ''],
   halt: ['Berhenti', 'boleh', 'Pesan'],
   note: ['Pemisah', false, ''],
 };
@@ -38,7 +42,7 @@ const PHONE_BY = { text: 'Teks persis', contains: 'Mengandung teks', id: 'ID ele
 /** Nama dan ikon tiap jenis akun. */
 const PLATFORM = { '': ['Facebook Reels', 'facebook-logo'], tiktok: ['TikTok di HP', 'tiktok-logo', 'TikTok'], shopee: ['Shopee Video di HP', 'shopee', 'Shopee'] };
 const FIELDS = ['caption', 'link', 'hashtag', 'keyword'];
-const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question' };
+const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question', product: 'shopping-bag', close: 'x-square', home: 'house' };
 const ABOUT = {
   open: 'Membuka alamat di Chrome.',
   click: 'Menekan tombol atau elemen di layar.',
@@ -53,6 +57,9 @@ const ABOUT = {
   share: 'Menyerahkan video itu langsung ke TikTok, tanpa memilih di galeri. Shopee tidak menyediakan jalur ini.',
   app: 'Membuka aplikasi tujuan, TikTok atau Shopee.',
   scroll: 'Menggeser layar HP.',
+  product: 'Membuka produk di hasil pencarian satu per satu sampai namanya cocok, lalu berhenti di halaman namanya.',
+  close: 'Menutup browser atau aplikasi HP. Login tetap tersimpan.',
+  home: 'Kembali ke layar beranda HP. Aplikasinya tetap berjalan di belakang.',
   if: 'Langkah di bawahnya sampai Akhir bagian hanya dijalankan bila sasarannya muncul.',
 };
 const MARK = { run: 'circle-notch', ok: 'check-circle', skip: 'skip-forward', fail: 'x-circle', halt: 'hand-palm', stop: 'pause-circle', need: 'crosshair' };
@@ -1732,6 +1739,9 @@ function drawEditor() {
     remember(`${step.id} ${key}`);
     // Isi langkah lama (misalnya pesan Berhenti) bukan teks tanda berhasil, dan batas waktunya sering terlalu pendek.
     if (key === 'action' && value === 'publish') Object.assign(step, { value: '', timeout: Math.max(60, step.timeout), label: step.action === 'halt' ? 'Publikasikan' : step.label });
+    if (key === 'action' && value === 'product') Object.assign(step, { by: 'text', target: 'button_add_product', near: '', value: '{{judul}}' });
+    // Langkah baru belum punya nama; ketiga aksi ini tidak perlu isian lain.
+    if (key === 'action' && ['product', 'close', 'home'].includes(value) && !step.label.trim()) step.label = acts()[value][0];
     step[key] = value;
     delete results[step.id];
     later('steps');
@@ -1792,6 +1802,11 @@ function drawEditor() {
     if (['open', 'type', 'upload'].includes(step.action) && !onPhone()) {
       parts.push(el('p', { className: 'hint', textContent: 'Variabel: {{fanspage}} {{video}} {{caption}} {{link}} {{hashtag}} {{teks_tombol}}' }));
     }
+  }
+  if (step.action === 'close') {
+    parts.push(el('p', { className: 'hint', textContent: onPhone()
+      ? 'Unggahan yang belum selesai ikut terputus. Taruh langkah Jeda (misalnya 60 detik) di atasnya, atau pakai Ke beranda HP.'
+      : 'Taruh setelah Publikasikan. Hanya dijalankan bila videonya terposting.' }));
   }
   if (onPhone() && needs) parts.push(el('p', { className: 'hint', textContent: 'Variabel: {{caption}} {{caption_pendek}} {{awal_caption}} {{link}} {{hashtag}} {{teks_tombol}} {{kata_kunci}} {{judul}} {{awal_judul}}' }));
   if (!['note', 'endif'].includes(step.action)) {

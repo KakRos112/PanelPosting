@@ -700,7 +700,7 @@ fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -
         let results = &app.job.lock().unwrap().results;
         (results.values().any(|r| r["state"] == "fail"), !results.is_empty())
     };
-    let last = if failed { "Tugas berhenti karena ada langkah yang gagal.".into() } else { text.clone() };
+    let last = if failed && done.is_err() { "Tugas berhenti karena ada langkah yang gagal.".into() } else { text.clone() };
     let kind = if state == "fail" { "fail" } else { "end" };
     // Mencoba satu langkah cukup dicatat oleh langkahnya.
     if !(work.only && any) {
@@ -782,6 +782,9 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
     let (video, phone) = (work.video_name(), !account.kind.is_empty());
     let ends = store::sections(&task.steps)?;
     let mut skip = 0;
+    // Sekali terposting, langkah penutup yang gagal atau dihentikan tidak mengubah hasilnya.
+    let mut posted = false;
+    let sent = |text: &str| Ok(format!("{video} terposting.{text}"));
     let tell = |id: &str, state: &str, text: &str| {
         let result = json!({ "id": id, "state": state, "text": text });
         app.job.lock().unwrap().results.insert(id.into(), result.clone());
@@ -825,12 +828,14 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
                         }
                         note("ok", &text, String::new(), shot);
                         tell(&step.id, "ok", &text);
-                        // Langkah sesudah Publikasikan tidak dijalankan.
-                        return Ok(format!("{video} terposting."));
+                        posted = true;
+                        continue;
                     }
                     Err(error) => Err(error),
                 }
             }
+            // Login tetap tersimpan, sama dengan tombol Tutup Chrome.
+            ("close", _) if !phone => chrome::close(&app.profile(account)).map(|_| Done::Ok("Browser ditutup".into())),
             _ => value.clone().and_then(|value| runner.act(ready.as_ref()?, &value)),
         };
         match done {
@@ -858,27 +863,39 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
             Ok(Done::Halt(text)) => {
                 note("halt", &text, String::new(), String::new());
                 tell(&step.id, "halt", &text);
+                if posted {
+                    return sent("");
+                }
                 return if work.posting.is_some() { Err(format!("Berhenti di langkah {} sebelum Publish.", index + 1)) } else { Ok(text) };
             }
             Err(_) if app.stop.load(Ordering::SeqCst) => {
                 note("stop", "Dihentikan di langkah ini.", String::new(), String::new());
                 tell(&step.id, "stop", "Dihentikan di langkah ini.");
+                if posted {
+                    return sent(" Langkah sesudahnya dihentikan.");
+                }
                 return Err("Dihentikan.".into());
             }
             Err(error) => {
                 let mut text = error;
                 let shot = keep_shot(app, runner);
                 note("fail", &text, describe(ready.as_ref().unwrap_or(step), &value, runner), shot.clone().unwrap_or_default());
-                if let (Some(id), Some(shot)) = (&work.posting, &shot) {
+                if let (Some(id), Some(shot), false) = (&work.posting, &shot, posted) {
                     app.posting(handle, id, |p| p.shot = shot.clone())?;
                 }
                 if shot.is_some() {
                     text = format!("{text} Gambar layarnya ada di Log.");
                 }
                 tell(&step.id, "fail", &text);
+                if posted {
+                    return sent(&format!(" Langkah penutup \"{}\" gagal.", step.label));
+                }
                 return Err(format!("{}: {text}", step.label));
             }
         }
+    }
+    if posted {
+        return sent("");
     }
     if work.posting.is_some() { Err("Tugas selesai tanpa menekan Publish.".into()) } else { Ok("Selesai.".into()) }
 }

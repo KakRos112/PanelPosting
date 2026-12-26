@@ -235,6 +235,7 @@ impl Data {
             let steps = if old.is_empty() { defaults() } else { old };
             self.tasks.push(Task { id: id(), name: "Upload Reels Facebook".into(), steps, ..Default::default() });
         }
+        self.tasks.iter_mut().for_each(Task::renew);
         self.align();
         let old = std::mem::take(&mut self.draft.old);
         if !self.draft.video.is_empty() && !(old.caption.is_empty() && old.link.is_empty() && old.hashtag.is_empty()) {
@@ -278,6 +279,24 @@ impl Data {
             return Err("Tugas ini terkunci. Buka gemboknya dulu.".into());
         }
         Ok(task)
+    }
+}
+
+impl Task {
+    /// Tugas TikTok lama selalu mengambil produk teratas, yang sering milik Showcase sendiri. Langkah yang masih bawaan diganti dengan "Pilih produk yang cocok".
+    pub fn renew(&mut self) {
+        const OLD: [(&str, &str, &str); 4] =
+            [("click", "button_add_product", ""), ("click", "Tambah", "Tambahkan produk?"), ("wait", "edit_anchor_name_input", ""), ("wait", "{{awal_judul}}", "")];
+        let same = |s: &Step, (action, target, near): (&str, &str, &str)| !s.off && s.action == action && s.target == target && s.near == near;
+        if self.kind != "tiktok" {
+            return;
+        }
+        if let Some(at) = self.steps.windows(4).position(|w| w.iter().zip(OLD).all(|(s, old)| same(s, old))) {
+            // Langkah baru ini mengerjakan keempatnya: mengetuk, mengonfirmasi, menunggu, dan memeriksa nama.
+            self.steps.drain(at + 1..at + 4);
+            let step = &mut self.steps[at];
+            (step.action, step.value, step.label) = ("product".into(), "{{judul}}".into(), "Pilih produk yang cocok".into());
+        }
     }
 }
 

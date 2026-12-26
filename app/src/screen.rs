@@ -76,6 +76,13 @@ fn anchors(node: &Node, near: &str) -> bool {
     })
 }
 
+/// Semua elemen yang cocok, dari atas ke bawah.
+pub fn all<'a>(nodes: &'a [Node], by: &str, target: &str) -> Vec<&'a Node> {
+    let mut found: Vec<&Node> = nodes.iter().filter(|n| matches(n, by, target)).collect();
+    found.sort_by_key(|n| n.center().1);
+    found
+}
+
 /// Elemen yang cocok. Dengan acuan `near`, dipilih yang terdekat di bawah teks acuan pertama,
 /// supaya tombol yang sama di kartu produk lain tidak tertekan.
 pub fn find<'a>(nodes: &'a [Node], by: &str, target: &str, near: &str) -> Option<&'a Node> {

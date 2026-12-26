@@ -92,7 +92,10 @@ pub fn check(task: &Task) -> Result<(), String> {
     if let Some(step) = steps[..at].iter().find(|s| s.action == "halt" && !(phone && !s.target.trim().is_empty())) {
         return Err(format!("Langkah \"{}\" menghentikan tugas sebelum Publikasikan. Matikan atau hapus dulu.", step.label));
     }
-    let needs: &[&str] = if phone { &["click", "wait", "publish", "if"] } else { &["click", "type", "upload", "wait", "publish"] };
+    if let Some(step) = steps[..at].iter().find(|s| s.action == "close" && !phone) {
+        return Err(format!("Langkah \"{}\" menutup browser sebelum Publikasikan. Pindahkan ke bawahnya.", step.label));
+    }
+    let needs: &[&str] = if phone { &["click", "wait", "publish", "if", "product"] } else { &["click", "type", "upload", "wait", "publish"] };
     match steps.iter().find(|s| needs.contains(&s.action.as_str()) && s.target.trim().is_empty()) {
         Some(step) => Err(format!("Sasaran langkah \"{}\" belum dipilih.", step.label)),
         None => Ok(()),

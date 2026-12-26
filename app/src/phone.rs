@@ -36,6 +36,18 @@ const PROFILE: [(&str, &str); 2] = [("com.ss.android.ugc.trill", "snssdk1180://u
 const SHORT: usize = 150;
 /// Batas TikTok untuk teks di keranjang
 pub const CART: usize = 30;
+/// Kolom nama di halaman yang terbuka setelah produk TikTok ditambahkan
+const NAME: &str = "edit_anchor_name_input";
+/// Banyaknya produk yang dicoba sebelum menyerah
+const TRIES: usize = 5;
+/// Kata yang muncul di hampir semua judul produk, jadi tidak membedakan satu produk dari yang lain
+const COMMON: &[&str] = &[
+    "rok", "skort", "skirt", "celana", "baju", "dress", "gamis", "kaos", "kemeja", "atasan", "bawahan", "jaket", "hijab", "tas", "sepatu", "sandal", "set", "setelan",
+    "wanita", "pria", "cewek", "cowok", "perempuan", "laki", "anak", "dewasa", "remaja", "unisex", "women", "woman", "men", "man", "girl",
+    "olahraga", "sport", "tennis", "tenis", "padel", "golf", "gym", "running", "lari", "yoga",
+    "pendek", "panjang", "mini", "midi", "maxi", "jumbo", "size", "ukuran", "warna", "look", "style", "korea", "korean", "model", "motif", "polos", "bahan",
+    "premium", "original", "ori", "baru", "terbaru", "new", "murah", "promo", "import", "cod", "dan", "untuk", "dengan", "for", "the", "and",
+];
 /// Salinan video di HP dihapus setelah sekian hari.
 const KEEP_DAYS: u32 = 3;
 
@@ -80,6 +92,46 @@ impl From<Miss> for String {
             Miss::Absent(t) | Miss::Other(t) => t,
         }
     }
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// Nama di TikTok, yang dipotong di 30 huruf, adalah produk yang dicari. Merek dan nama modelnya harus sama; kata umum saja tidak cukup.
+fn same_product(found: &str, title: &str) -> bool {
+    let want = keyword(title);
+    // Kata yang tidak muat di potongannya tidak bisa diperiksa.
+    let (mut room, mut list) = (CART, Vec::new());
+    for word in words(&want) {
+        let long = word.chars().count();
+        if long > room && !list.is_empty() {
+            break;
+        }
+        room = room.saturating_sub(long + 1);
+        list.push(word);
+    }
+    let have = words(found);
+    let cut = found.trim_end().chars().count() + 1 >= CART;
+    let has = |word: &String| {
+        have.contains(word) || cut && have.last().is_some_and(|last| last.chars().count() >= 3 && word.starts_with(last.as_str()))
+    };
+    let share = |list: &[&String]| list.iter().filter(|w| has(w)).count() as f64 / list.len().max(1) as f64;
+    let every: Vec<&String> = list.iter().collect();
+    let own: Vec<&String> = list.iter().filter(|w| !COMMON.contains(&w.as_str())).collect();
+    if own.is_empty() { share(&every) >= 0.6 } else { share(&own) > 0.67 && share(&every) >= 0.5 }
+}
+
+/// Urutan mencoba tombol Tambah menurut letaknya: yang teratas, lalu yang pertama sesudah jarak lebar, yaitu awal bagian berikutnya ("Marketplace produk"), lalu sisanya.
+fn order(tops: &[i32]) -> Vec<usize> {
+    let gaps: Vec<i32> = tops.windows(2).map(|w| w[1] - w[0]).collect();
+    let least = gaps.iter().copied().min().unwrap_or(0);
+    let mut list: Vec<usize> = (0..tops.len()).collect();
+    if let Some(at) = gaps.iter().position(|g| *g * 5 > least * 6) {
+        list.remove(at + 1);
+        list.insert(1, at + 1);
+    }
+    list
 }
 
 impl Phone<'_> {
@@ -190,6 +242,85 @@ impl Phone<'_> {
         Ok(self.shell(&format!("input tap {x} {y}")).map(|_| ())?)
     }
 
+    /// Tunggu sampai `test` menemukan sesuatu di layar.
+    fn until<T>(&self, seconds: u64, test: impl Fn(&[Node]) -> Option<T>) -> Result<Option<T>, String> {
+        let end = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            let read = screen::read(self.adb, self.serial);
+            self.go_on()?;
+            if let Some(found) = read.as_ref().ok().and_then(|nodes| test(nodes)) {
+                return Ok(Some(found));
+            }
+            if Instant::now() >= end {
+                return read.map(|_| None);
+            }
+            self.rest(400)?;
+        }
+    }
+
+    /// Ketuk Tambah pada satu produk dan baca namanya di halaman berikutnya.
+    fn peek(&self, node: &Node) -> Result<String, String> {
+        let tap = |node: &Node| self.shell(&format!("input tap {} {}", node.center().0, node.center().1));
+        let name = |nodes: &[Node]| screen::find(nodes, "contains", NAME, "").map(|n| n.text.trim().to_string()).filter(|t| !t.is_empty());
+        let ask = |nodes: &[Node]| screen::find(nodes, "text", "Tambah", "Tambahkan produk?").cloned();
+        tap(node)?;
+        let mut found = self.until(20, |nodes| name(nodes).map(Ok).or_else(|| ask(nodes).map(Err)))?;
+        if let Some(Err(button)) = &found {
+            tap(button)?;
+            found = self.until(20, name)?.map(Ok);
+        }
+        found.and_then(Result::ok).ok_or_else(|| "Halaman nama produk tidak terbuka setelah Tambah diketuk.".into())
+    }
+
+    /// Kembali dari halaman nama ke hasil pencarian.
+    fn back(&self, step: &Step) -> Result<(), String> {
+        for _ in 0..3 {
+            if self.adb.hide_keyboard(self.serial)? {
+                self.rest(700)?;
+            }
+            // Menekan Kembali di luar halaman nama akan menutup hasil pencariannya.
+            if self.until(2, |nodes| screen::find(nodes, "contains", NAME, "").map(|_| ()))?.is_some() {
+                self.shell("input keyevent 4")?;
+            }
+            if self.until(4, |nodes| screen::find(nodes, &step.by, &step.target, "").map(|_| ()))?.is_some() {
+                return self.rest(700);
+            }
+        }
+        Err("Hasil pencarian produk tidak muncul lagi.".into())
+    }
+
+    /// Nama produk di hasil pencarian TikTok tidak terbaca, jadi tiap produk dibuka sampai namanya cocok dengan `title`.
+    fn product(&self, step: &Step, title: &str) -> Result<String, Miss> {
+        if words(title).is_empty() {
+            return Err("Nama produknya kosong. Isi nama produk di kontennya.".into());
+        }
+        if step.by == "point" {
+            return Err("Tombol Tambah harus dicari dengan teks atau ID, bukan titik.".into());
+        }
+        if self.adb.hide_keyboard(self.serial)? {
+            self.rest(700)?;
+        }
+        self.locate(step)?;
+        // Hasilnya menyusul satu per satu; dibaca setelah tenang.
+        self.rest(1500)?;
+        let list = || screen::read(self.adb, self.serial).map(|nodes| screen::all(&nodes, &step.by, &step.target).into_iter().cloned().collect::<Vec<Node>>());
+        let tops: Vec<i32> = list()?.iter().map(|n| n.center().1).collect();
+        let mut seen: Vec<String> = Vec::new();
+        for at in order(&tops).into_iter().take(TRIES) {
+            if !seen.is_empty() {
+                self.back(step)?;
+            }
+            let Some(node) = list()?.get(at).cloned() else { continue };
+            let name = self.peek(&node)?;
+            if same_product(&name, title) {
+                let others = if seen.is_empty() { String::new() } else { format!(" Dilewati karena beda: {}.", seen.join(", ")) };
+                return Ok(format!("Produk ke-{}: {name}.{others}", at + 1));
+            }
+            seen.push(format!("\"{name}\""));
+        }
+        Err(Miss::Other(format!("Tidak ada produk yang cocok dengan \"{}\". Yang sudah dibuka: {}.", keyword(title), seen.join(", "))))
+    }
+
     fn one(&self, step: &Step, value: &str) -> Result<Done, Miss> {
         let ok = |text: String| Ok(Done::Ok(text));
         match step.action.as_str() {
@@ -205,6 +336,17 @@ impl Phone<'_> {
                 ok(format!("Video diserahkan ke {}", self.app.name))
             }
             "app" => self.launch().map_err(Miss::Other).and_then(|_| ok(format!("{} terbuka", self.app.name))),
+            "product" => self.product(step, value).and_then(ok),
+            "close" => {
+                for package in self.app.packages {
+                    self.shell(&format!("am force-stop {package}"))?;
+                }
+                ok(format!("{} ditutup", self.app.name))
+            }
+            "home" => {
+                self.shell("input keyevent 3")?;
+                ok("HP di layar beranda".into())
+            }
             "wait" => self.locate(step).and_then(|_| ok("Sudah muncul".into())),
             "if" => match self.locate(step) {
                 Err(Miss::Absent(_)) => Ok(Done::Skipped("Tidak muncul, bagian ini dilewati.".into())),
@@ -383,6 +525,8 @@ fn point(text: &str, w: i32, h: i32) -> Option<(i32, i32)> {
 /// Variabel langkah. `title` adalah judul produk dari Rupa Studio.
 pub fn vars(app: &App, content: &Content, title: &str, button: &str) -> template::Vars {
     let word = content.keyword.trim();
+    // Kata kunci yang diketik sendiri berarti produk di TikTok namanya lain dari judul di Rupa Studio.
+    let title = if app.kind == TIKTOK.kind && !word.is_empty() { word } else { title };
     let caption = caption(&content.caption, app.invite);
     let hashtag = content.hashtag.trim();
     [
@@ -453,8 +597,17 @@ fn caption(text: &str, invite: &str) -> String {
 /// Judul Shopee penuh kata kunci. Bagian pertamanya biasanya merek dan jenis produk.
 pub fn keyword(title: &str) -> String {
     let first = title.split([',', '|', '(', '[']).find(|p| !p.trim().is_empty()).unwrap_or("");
-    let words = first.split_whitespace().skip_while(|w| ["-", "–", "/"].contains(w)).take_while(|w| !["-", "–", "/"].contains(w));
-    words.take(6).collect::<Vec<_>>().join(" ")
+    let mut words = Vec::new();
+    for word in first.split_whitespace() {
+        // "NLONKE - Rok Jala": merek saja belum cukup untuk mencari produknya.
+        match ["-", "–", "/"].contains(&word) {
+            true if words.len() > 1 => break,
+            true => {}
+            false => words.push(word),
+        }
+    }
+    words.truncate(6);
+    words.join(" ")
 }
 
 /// Kata-kata pertama, di bawah 20 karakter.
@@ -539,10 +692,7 @@ pub fn tiktok() -> Vec<Step> {
         step("Tunggu kolom cari", "delay", "text", "", "2", 15),
         step("Isi kata kunci produk", "type", "text", "", "{{kata_kunci}}", 15),
         step("Cari", "key", "text", "", "Enter", 15),
-        step("Tambah produk teratas", "click", "text", "button_add_product", "", 20),
-        maybe(near("Tambahkan produk?", step("Konfirmasi tambah produk", "click", "text", "Tambah", "", 3))),
-        step("Tunggu halaman nama produk", "wait", "contains", "edit_anchor_name_input", "", 20),
-        step("Cek produknya benar", "wait", "contains", "{{awal_judul}}", "", 5),
+        step("Pilih produk yang cocok", "product", "text", "button_add_product", "{{judul}}", 20),
         step("Isi teks keranjang", "type", "contains", "edit_anchor_name_input", "{{teks_tombol}}", 15),
         step("Simpan produk", "click", "contains", "edit_anchor_add_button", "", 15),
         step("Bila ada peringatan suara", "if", "contains", "mungkin dibisukan", "", 5),
@@ -595,7 +745,58 @@ mod tests {
         let vars = vars(&TIKTOK, &Content { caption: "Halo".into(), ..Default::default() }, title, "BELI");
         assert_eq!((vars["kata_kunci"].as_str(), vars["awal_judul"].as_str()), ("Isla Liora Skort", "Isla Liora Skort"));
         assert_eq!(keyword("Tas satu dua tiga empat lima enam, tas lain"), "Tas satu dua tiga empat lima");
+        assert_eq!(keyword("NLONKE - Rok Jala Polkadot - Elegan"), "NLONKE Rok Jala Polkadot");
         assert_eq!(keyword(""), "");
+    }
+
+    #[test]
+    fn products_match_by_brand_and_model() {
+        let reytorrm = "Reytorrm Skort Rok Wanita Olahraga Pendek - Rok Tenis";
+        for (found, title) in [
+            ("Reytorrm Skort Rok Wanita Olah", reytorrm),
+            ("Isla Liora Skort - Skort Korea", "Isla Liora Skort - Skort Korean Look - Rok Celana"),
+            ("Beatrice Clothing Lexi A-Line M", "Beatrice Lexi Skirt"),
+            ("ROK CELANA WANITA", "Rok Celana Wanita Murah"),
+        ] {
+            assert!(same_product(found, title), "{found}");
+        }
+        for (found, title) in [
+            ("Isla Liora Skort - Skort Korea", reytorrm),
+            ("Isla Zora Skort - Skort Korean", "Isla Liora Skort"),
+            ("Beatrice Clothing Viona Skirt M", "Beatrice Lexi Skirt"),
+            ("Reytorrm Legging", reytorrm),
+            ("", reytorrm),
+        ] {
+            assert!(!same_product(found, title), "{found}");
+        }
+    }
+
+    #[test]
+    fn marketplace_is_tried_right_after_the_first_product() {
+        assert_eq!(order(&[566, 929, 1292, 1784, 2147]), [0, 3, 1, 2, 4]);
+        assert_eq!(order(&[566, 1058, 1421]), [0, 1, 2]);
+        assert_eq!(order(&[566, 929]), [0, 1]);
+        assert_eq!(order(&[566]), [0]);
+        assert!(order(&[]).is_empty());
+    }
+
+    #[test]
+    fn old_product_steps_are_replaced_once() {
+        let mut steps = tiktok();
+        let at = steps.iter().position(|s| s.action == "product").unwrap();
+        let old = [
+            step("Tambah produk teratas", "click", "text", "button_add_product", "", 20),
+            Step { near: "Tambahkan produk?".into(), ..step("Konfirmasi tambah produk", "click", "text", "Tambah", "", 3) },
+            step("Tunggu halaman nama produk", "wait", "contains", NAME, "", 20),
+            step("Cek produknya benar", "wait", "contains", "{{awal_judul}}", "", 5),
+        ];
+        steps.splice(at..=at, old);
+        let mut task = crate::store::Task { kind: "tiktok".into(), steps, ..Default::default() };
+        task.renew();
+        let brief = |steps: &[Step]| steps.iter().map(|s| (s.label.clone(), s.action.clone(), s.target.clone(), s.value.clone())).collect::<Vec<_>>();
+        assert_eq!(brief(&task.steps), brief(&tiktok()));
+        task.renew();
+        assert_eq!(task.steps.len(), tiktok().len());
     }
 
     #[test]

@@ -11,8 +11,8 @@ use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPA
 
 const FORMAT: &str = "panel-posting-tugas";
 const VERSION: u32 = 1;
-const CHROME: &[&str] = &["open", "click", "type", "upload", "wait", "key", "delay", "publish", "halt", "note"];
-const PHONE: &[&str] = &["send", "share", "app", "scroll", "if", "endif", "click", "type", "wait", "key", "delay", "publish", "halt", "note"];
+const CHROME: &[&str] = &["open", "click", "type", "upload", "wait", "key", "delay", "publish", "halt", "note", "close"];
+const PHONE: &[&str] = &["send", "share", "app", "product", "close", "home", "scroll", "if", "endif", "click", "type", "wait", "key", "delay", "publish", "halt", "note"];
 
 #[derive(Serialize, Deserialize)]
 struct Bundle {
@@ -58,6 +58,7 @@ pub fn unpack(data: &mut Data, text: &str) -> Result<Vec<[String; 2]>, String> {
         task.name = std::iter::once(title.clone()).chain((2..).map(|n| format!("{title} ({n})"))).find(|n| !used(n)).unwrap_or(title);
         task.id = store::id();
         task.locked = false;
+        task.renew();
         for step in &mut task.steps {
             *step = Step { id: store::id(), timeout: step.timeout.clamp(0.1, 1800.0), ..step.clone() };
         }

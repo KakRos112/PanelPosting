@@ -50,6 +50,8 @@ dipindah ke luar layar dan dilepas dari taskbar, jadi halamannya tetap ada dan b
    Satu video ke dua tujuan menjadi dua baris, jadi kegagalan di satu tempat tidak mengulang yang lain. Pilihan tujuan diingat per subfolder konten.
    Saat menjadwalkan, **Waktu posting** memilih template jam dalam sehari, misalnya 08.00, 12.00, 19.00. Tiap video memakai jam kosong berikutnya dan
    berlanjut ke hari sesudahnya. Template bisa diubah, dibuat sendiri, atau dihapus dari dialog itu.
+   Langkah di bawah **Publikasikan** dijalankan hanya bila videonya terposting: **Tutup browser** di Chrome, **Tutup aplikasi** atau **Ke beranda HP** di HP,
+   dan **Jeda** di antaranya. Bila langkah penutup gagal, posting tetap berstatus Terposting. **Tutup aplikasi** memutus unggahan yang belum selesai, jadi beri Jeda dulu.
 3. Caption, link, hashtag, dan teks tombol dikunci saat itu. Hasilnya ada di tab **Posting**. Di sana beberapa posting bisa dicentang atau diseret sekaligus, lalu dihapus.
 
 - **Terposting**: Publish ditekan dan jendela pembuat Reel tertutup, atau teks tanda berhasil di langkahnya muncul.
@@ -93,6 +95,7 @@ Tambah akun, pilih **TikTok di HP (USB)**, pilih HP-nya, lalu klik **Ambil dari 
 - Galeri, caption, dan jadwal sama dengan Facebook. Link dibuang dan "link di bawah" menjadi "keranjang kuning". Produknya dicari di TikTok dengan judul dari Rupa Studio, atau dengan nama yang diketik sendiri bila videonya belum dipasang di sana.
 - Tab **Layar HP** menampilkan layar secara langsung dan bisa diklik, digeser, serta diketik. Layar hanya dikirim selama tab itu terbuka, dan hanya bisa dilihat saat tugas berjalan.
 - **Pilih di HP** membekukan layar itu; klik elemennya di gambar. HP tidak ikut terketuk. Escape membatalkan.
+- **Pilih produk yang cocok** membuka produk di hasil pencarian satu per satu (paling banyak 5), karena TikTok menaruh isi Showcase sendiri di urutan teratas dan nama di daftarnya tidak terbaca. Merek dan nama modelnya harus sama; kata umum seperti "skort" atau "wanita" saja tidak cukup.
 - **Bila muncul** sampai **Akhir bagian** hanya dijalankan bila sasarannya tampil. Isi langkah "Tulis judul lagu" dan titik "Pakai lagu di baris 2" menentukan lagu pengganti.
 - Terposting berarti Posting sudah ditekan dan TikTok kembali ke halaman utama. TikTok menyelesaikan unggahannya sendiri, jadi biarkan HP menyala.
 - HP yang terkunci dengan PIN tidak bisa dibuka dari PC, jadi posting terjadwal akan gagal dengan aman.
