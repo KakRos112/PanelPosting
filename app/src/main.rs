@@ -572,6 +572,17 @@ fn allow_folder(handle: &tauri::AppHandle, folder: &str) -> Result<(), String> {
     handle.asset_protocol_scope().allow_directory(folder, true).map_err(|e| e.to_string())
 }
 
+/// Lokasi video satu posting, untuk diputar. Folder kontennya bisa sudah diganti sejak dijadwalkan, jadi filenya diizinkan sendiri.
+#[tauri::command(async)]
+fn posting_video(handle: tauri::AppHandle, app: Shared, id: String) -> Result<String, String> {
+    let path = app.data().postings.into_iter().find(|p| p.id == id).ok_or("Posting ini sudah tidak ada di daftar.")?.video;
+    if !std::path::Path::new(&path).is_file() {
+        return Err(format!("File videonya sudah tidak ada: {path}"));
+    }
+    handle.asset_protocol_scope().allow_file(&path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 #[tauri::command(async)]
 fn set_folder(handle: tauri::AppHandle, app: Shared, folder: String) -> Result<Data, String> {
     let folder = folder.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
@@ -1107,7 +1118,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste,
-            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, delete_postings, session, show_step, read_log, clear_log, read_shot, view::compact, view::to_tray
+            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, delete_postings, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")

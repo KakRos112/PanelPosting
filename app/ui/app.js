@@ -1107,6 +1107,37 @@ function askTime(post) {
     showPosts();
   });
 }
+/** Putar video satu posting di atas panel. Videonya dilepas dari memori begitu ditutup. */
+async function showFilm(post) {
+  try {
+    const path = await invoke('posting_video', { id: post.id });
+    if ($('filmDialog').open) return;
+    stopFilm();
+    const from = product(path);
+    $('filmTitle').textContent = `${from ? `${from.code} · ` : ''}${fileName(path)}`;
+    const frame = $('filmFrame');
+    const film = el('video', { autoplay: true, playsInline: true, src: `${convertFileSrc(path)}?${post.id}`, onerror: () => {
+      $('filmDialog').close();
+      notice(`${fileName(path)} tidak bisa diputar di panel, tetapi tetap bisa diunggah.`, 'fail');
+    } });
+    frame.replaceChildren(film, filmBar(film, frame));
+    $('filmDialog').showModal();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+}
+$('filmDialog').addEventListener('close', () => {
+  const film = $('filmFrame').querySelector('video');
+  if (!film) return;
+  film.onerror = null;
+  film.pause();
+  film.removeAttribute('src');
+  film.load();
+  $('filmFrame').replaceChildren();
+});
+// Isi dialog menutupi seluruh kotaknya, jadi klik yang mengenai dialog sendiri berarti di luarnya.
+$('filmDialog').addEventListener('click', (event) => event.target === $('filmDialog') && $('filmDialog').close());
+
 async function showShot(post) {
   try {
     $('shotImage').src = await invoke('read_shot', { name: post.shot });
@@ -1194,7 +1225,8 @@ function postRow(post) {
     else postPicked.delete(post.id);
     showPostBar();
   } }), 'Pilih posting ini', 'Centang satu atau beberapa, atau tahan dan seret mouse, lalu klik Hapus.');
-  const line = el('li', { className: going ? 'running' : '' }, tick, picture, el('div', {},
+  const play = hint(el('button', { type: 'button', className: 'film-open', onclick: () => showFilm(post) }, picture, icon('play')), 'Putar video', fileName(post.video));
+  const line = el('li', { className: going ? 'running' : '' }, tick, play, el('div', {},
     hint(el('p', {}, el('strong', { textContent: title })), title, detail),
     el('p', {}, el('span', { className: `badge ${STATUS[post.status][1]}`, textContent: label }), ` ${time} `, owner ? ownerTag(owner) : 'Akun dihapus'),
     ...(post.note ? [hint(el('p', { className: 'note', textContent: post.note }), label, post.note)] : [])),
