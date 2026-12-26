@@ -8,6 +8,8 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WebviewWindowBuilder};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::core::PCWSTR;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -34,7 +36,24 @@ static HANDLE: OnceLock<AppHandle> = OnceLock::new();
 pub fn watch_frame(window: &tauri::Window) {
     let _ = HANDLE.set(window.app_handle().clone());
     if let Ok(hwnd) = window.hwnd() {
-        let _ = unsafe { SetWindowSubclass(HWND(hwnd.0), Some(frame), 1, 0) };
+        let hwnd = HWND(hwnd.0);
+        let _ = unsafe { SetWindowSubclass(hwnd, Some(frame), 1, 0) };
+        icons(hwnd);
+    }
+}
+
+/// Tauri memakai satu ukuran gambar untuk semua tempat. Ambil ukuran yang pas dari ikon exe, supaya bilah judul dan taskbar tajam.
+fn icons(hwnd: HWND) {
+    // Nomor ikon yang ditanam tauri-build ke dalam exe.
+    const ICON: usize = 32512;
+    for (kind, width) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+        unsafe {
+            let size = GetSystemMetrics(width);
+            let Ok(module) = GetModuleHandleW(None) else { return };
+            if let Ok(icon) = LoadImageW(Some(module.into()), PCWSTR(ICON as *const u16), IMAGE_ICON, size, size, LR_SHARED) {
+                SendMessageW(hwnd, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(icon.0 as isize)));
+            }
+        }
     }
 }
 

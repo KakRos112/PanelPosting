@@ -112,6 +112,11 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 /* Enam video sebaris. Kurang dari itu hanya bila kolomnya terlalu sempit untuk kartu 110px. */
 #gallery { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(max(110px, (100% - 51px) / 6), 1fr)); gap: 10px; align-content: start; grid-auto-rows: max-content; padding: 3px; }
 .clip { overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; }
+/* Kotak pilih dengan menyeret mouse */
+#lasso { position: fixed; z-index: 4; border: 1px solid var(--blue); border-radius: 3px; background: color-mix(in srgb, var(--blue) 22%, transparent); pointer-events: none; }
+#lasso.off { border-color: var(--red); background: color-mix(in srgb, var(--red) 20%, transparent); }
+#gallery { user-select: none; }
+.clip img { -webkit-user-drag: none; }
 .clip:hover { border-color: var(--blue); }
 .clip.on { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue); }
 .frame { container-type: inline-size; position: relative; aspect-ratio: 9 / 16; background: #15181d; display: grid; place-items: center; }
@@ -128,7 +133,8 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 .film button:hover { background: #fff3; }
 .film button:last-child { margin-left: auto; }
 .film .icon { width: 18px; height: 18px; }
-@container (max-width: 175px) { .film span { display: none; } }
+/* Kartu sempit: tanpa tulisan waktu, dan ketiga tombol tetap sebaris di tepi bawah. */
+@container (max-width: 175px) { .film { gap: 0; padding: 16px 5px 2px; } .film span { display: none; } .film button { padding: 5px; } .film .icon { width: 16px; height: 16px; } }
 .frame:fullscreen { aspect-ratio: auto; background: #000; }
 .frame:fullscreen .film { padding: 40px 24px 16px; font-size: 15px; }
 .frame:fullscreen .film .icon { width: 26px; height: 26px; }

@@ -46,7 +46,7 @@ dipindah ke luar layar dan dilepas dari taskbar, jadi halamannya tetap ada dan b
 ## Posting dan jadwal
 
 1. Tugasnya harus punya satu langkah **Publikasikan** dengan sasaran tombol Post, tanpa langkah Berhenti di depannya.
-2. Centang video di tab **Konten**, klik **Posting sekarang** atau **Jadwalkan**, lalu centang akun tujuannya. Video berikutnya menyusul dengan jeda acak.
+2. Centang video di tab **Konten** (atau tahan dan seret mouse untuk mencentang beberapa sekaligus), klik **Posting sekarang** atau **Jadwalkan**, lalu centang akun tujuannya. Video berikutnya menyusul dengan jeda acak.
    Satu video ke dua tujuan menjadi dua baris, jadi kegagalan di satu tempat tidak mengulang yang lain. Pilihan tujuan diingat per subfolder konten.
    Saat menjadwalkan, **Waktu posting** memilih template jam dalam sehari, misalnya 08.00, 12.00, 19.00. Tiap video memakai jam kosong berikutnya dan
    berlanjut ke hari sesudahnya. Template bisa diubah, dibuat sendiri, atau dihapus dari dialog itu.
@@ -130,6 +130,6 @@ dikompilasi lalu panelnya terbuka lagi sendiri. Tutup jendela panel dev atau jen
 - `app/src/view.rs` mengatur jendela panel, mode ringkas, dan tray.
 - `app/src/window.rs` menyembunyikan jendela Chrome lewat Win32.
 - Tauri 2 + Rust. Kendali Chrome lewat CDP di `app/src/cdp.rs`, langkah di `app/src/runner.rs`.
-- Ikon: Phosphor Icons 2.1.1 gaya Fill (MIT), disimpan di `app/ui/icons` sehingga jalan tanpa internet.
+- Ikon tombol: Phosphor Icons 2.1.1 gaya Fill (MIT), disimpan di `app/ui/icons` sehingga jalan tanpa internet.
 - `app/src/page/dom.js` dan `locator.js` disalin dari ekstensi FB Autofill.
 - Bangun dengan `Bangun.bat`. Tes: `cargo test` di `app`, memakai Chrome tanpa jendela dan halaman tiruan lokal.

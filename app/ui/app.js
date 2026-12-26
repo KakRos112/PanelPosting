@@ -763,6 +763,87 @@ function showPicked() {
   $('pickBar').hidden = !picked.size;
   $('pickCount').textContent = `${picked.size} dipilih`;
 }
+/** Seret mouse di galeri untuk mencentang semua kartu yang tersentuh kotak. Mulai dari kartu bercentang berarti melepas centangnya. */
+$('gallery').addEventListener('pointerdown', (event) => {
+  const gallery = $('gallery');
+  const area = () => gallery.getBoundingClientRect();
+  if (event.button !== 0 || event.pointerType === 'touch' || event.target.closest('video, .film')) return;
+  if (event.clientX - area().left > gallery.clientWidth + gallery.clientLeft) return;
+  const card = event.target.closest('.clip');
+  const on = !card || !picked.has(card.dataset.path);
+  const before = new Set(picked);
+  // Titik awal dicatat menurut isi galeri, supaya tetap di tempatnya saat galeri tergulung.
+  const inside = (x, y) => [x - area().left, y - area().top + gallery.scrollTop];
+  const start = inside(event.clientX, event.clientY);
+  let [x, y] = [event.clientX, event.clientY];
+  let frame = 0;
+  let active = false;
+  const draw = () => {
+    const box = area();
+    const near = 36;
+    // Makin dekat atau lewat tepi, makin cepat menggulung.
+    const push = y < box.top + near ? y - box.top - near : y > box.bottom - near ? y - box.bottom + near : 0;
+    if (push) gallery.scrollTop += Math.max(-22, Math.min(22, push / 3));
+    const [ax, ay] = start;
+    const [bx, by] = inside(Math.max(box.left, Math.min(x, box.left + gallery.clientWidth)), Math.max(box.top, Math.min(y, box.bottom)));
+    const [left, top, right, bottom] = [Math.min(ax, bx) + box.left, Math.min(ay, by) + box.top - gallery.scrollTop, Math.max(ax, bx) + box.left, Math.max(ay, by) + box.top - gallery.scrollTop];
+    const [from, to] = [Math.max(top, box.top), Math.min(bottom, box.bottom)];
+    Object.assign($('lasso').style, { left: `${left}px`, top: `${from}px`, width: `${right - left}px`, height: `${Math.max(0, to - from)}px` });
+    for (const item of gallery.children) {
+      const c = item.getBoundingClientRect();
+      const { path } = item.dataset;
+      const hit = c.left < right && c.right > left && c.top < bottom && c.bottom > top;
+      const now = hit ? on : before.has(path);
+      if (now === picked.has(path)) continue;
+      if (now) picked.add(path);
+      else picked.delete(path);
+      item.querySelector('.tick').checked = now;
+    }
+    // Bilah tombolnya baru muncul saat selesai; kalau muncul sekarang, galeri bergeser di bawah mouse.
+    $('pickCount').textContent = `${picked.size} dipilih`;
+    frame = requestAnimationFrame(draw);
+  };
+  const move = (e) => {
+    [x, y] = [e.clientX, e.clientY];
+    if (active || Math.hypot(x - event.clientX, y - event.clientY) < 6) return;
+    active = true;
+    gallery.setPointerCapture(event.pointerId);
+    $('lasso').classList.toggle('off', !on);
+    $('lasso').hidden = false;
+    frame = requestAnimationFrame(draw);
+  };
+  const end = (keep) => {
+    for (const [name, act] of Object.entries(events)) removeEventListener(name, act, true);
+    if (!active) return;
+    if (keep) draw();
+    cancelAnimationFrame(frame);
+    $('lasso').hidden = true;
+    if (!keep) {
+      picked.clear();
+      for (const path of before) picked.add(path);
+      mark();
+    }
+    showPicked();
+    // Klik yang mengikuti seretan tidak boleh ikut membuka, memutar, atau mencentang video.
+    const stop = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    addEventListener('click', stop, { capture: true, once: true });
+    setTimeout(() => removeEventListener('click', stop, true));
+  };
+  const events = { pointermove: move, pointerup: (e) => {
+    move(e);
+    cancelAnimationFrame(frame);
+    end(true);
+  }, pointercancel: () => end(false), blur: (e) => e.target === window && end(false), keydown: (e) => {
+    if (e.key !== 'Escape' || !active) return;
+    e.preventDefault();
+    e.stopPropagation();
+    end(false);
+  } };
+  for (const [name, act] of Object.entries(events)) addEventListener(name, act, true);
+});
 $('pickAll').onclick = () => {
   for (const card of $('gallery').children) picked.add(card.dataset.path);
   mark();
