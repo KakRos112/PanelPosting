@@ -1797,8 +1797,10 @@ function drawLog() {
 const logOpen = () => $('work').classList.contains('logs');
 function showLog(on) {
   $('work').classList.toggle('logs', on);
-  $('logs').setAttribute('aria-pressed', on);
-  hint($('logs'), on ? 'Tutup log' : 'Log', on ? 'Kembali ke daftar langkah.' : 'Tampilkan catatan lengkap tiap langkah yang sudah dijalankan, termasuk galatnya.');
+  // Selama log tampil, tombolnya menjadi jalan kembali.
+  setIcon($('logs'), on ? 'arrow-left' : 'scroll');
+  $('logs').lastChild.textContent = on ? 'Kembali' : 'Log';
+  hint($('logs'), on ? 'Kembali' : 'Log', on ? 'Tutup log dan kembali ke daftar langkah.' : 'Tampilkan catatan lengkap tiap langkah yang sudah dijalankan, termasuk galatnya.');
   if (on) drawLog();
   else $('log').replaceChildren();
 }
