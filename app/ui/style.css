@@ -259,7 +259,23 @@ dialog textarea { margin-bottom: 12px; }
 .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 5px 12px 7px; font-weight: 600; color: var(--dim); }
 .tabs button[aria-selected=true] { color: var(--text); border-bottom-color: var(--blue); }
 .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.tick { position: absolute; top: 7px; left: 7px; z-index: 1; width: 19px; height: 19px; margin: 0; cursor: pointer; }
+/* Kotak centang buatan sendiri: sama di kedua tema, dan tetap bisa dipakai lewat keyboard. */
+input[type=checkbox] { appearance: none; display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; margin: 0; padding: 0; vertical-align: -4px; border: 1.5px solid light-dark(#8b93a0, #6d7583); border-radius: 5px; background: transparent; cursor: pointer; transition: background .12s, border-color .12s; }
+input[type=checkbox]::before { content: ''; width: 12px; height: 12px; background: #fff; -webkit-mask: url(/icons/check.svg) center / contain no-repeat; mask: url(/icons/check.svg) center / contain no-repeat; transform: scale(0); transition: transform .12s; }
+input[type=checkbox]:hover { border-color: var(--blue); }
+input[type=checkbox]:checked { border-color: #2f6fe4; background: #2f6fe4; }
+input[type=checkbox]:checked::before { transform: scale(1); }
+input[type=checkbox]:disabled { opacity: .45; cursor: default; }
+input[type=checkbox]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { input[type=checkbox], input[type=checkbox]::before { transition: none; } }
+/* Di atas gambar: lingkaran bening bergaris putih, terbaca di gambar terang maupun gelap. */
+#gallery .tick { position: absolute; top: 8px; left: 8px; z-index: 1; width: 24px; height: 24px; border: 2px solid #fff; border-radius: 50%; background: #0005; box-shadow: 0 0 4px #0007; }
+#gallery .tick::before { width: 14px; height: 14px; }
+#gallery .tick:hover { background: #0008; }
+#gallery .tick:checked { background: #2f6fe4; }
+/* Yang terpilih terlihat dari seluruh gambarnya, bukan hanya dari tandanya. */
+#gallery .frame:has(.tick:checked)::after { content: ''; position: absolute; inset: 0; background: #2f6fe44d; pointer-events: none; }
+#posts li:has(.tick:checked) { background: color-mix(in srgb, var(--blue) 13%, var(--card)); }
 .playing .tick { display: none; }
 .pick small.blue, .badge.blue { color: var(--blue); }
 .pick small.green, .badge.green { color: var(--green); }
@@ -267,7 +283,6 @@ dialog textarea { margin-bottom: 12px; }
 .pick small.red, .badge.red { color: var(--red); }
 #posts { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
 #posts { user-select: none; }
-#posts .tick { position: static; }
 #posts li.running .tick { visibility: hidden; }
 #posts img { -webkit-user-drag: none; }
 #posts li { display: grid; grid-template-columns: 19px 34px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 19px; }
