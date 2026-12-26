@@ -158,8 +158,9 @@
   </div>
   <label id="postTimeLabel">Jam mulai <input id="postTime" type="datetime-local"></label>
   <div id="postGap" class="pair">
-    <label>Jeda paling cepat (menit) <input id="gapLow" type="number" min="1" max="1440"></label>
-    <label>Jeda paling lama (menit) <input id="gapHigh" type="number" min="1" max="1440"></label>
+    <label>Jeda paling cepat (menit) <input id="gapLow" type="number" min="1" max="1440" aria-label="Jeda paling cepat" data-tip="Jarak tersingkat antara satu video dan video berikutnya."></label>
+    <label>Jeda paling lama (menit) <input id="gapHigh" type="number" min="1" max="1440" aria-label="Jeda paling lama" data-tip="Jarak terpanjang antara satu video dan video berikutnya. Samakan dengan jeda paling cepat kalau ingin jaraknya tetap."></label>
+    <p class="hint">Video pertama di jam mulai. Tiap video berikutnya menunggu jeda acak di antara dua angka ini.</p>
   </div>
   <label id="postAgainLabel" class="warn"><input id="postAgain" type="checkbox"> <span></span></label>
   <p class="hint" id="postHint"></p>

@@ -343,7 +343,8 @@ async function readUser(kind) {
 
 /** Dialog tetap terbuka bila gagal, supaya isiannya tidak hilang. */
 function submit(dialog, task) {
-  const error = dialog.querySelector('.error');
+  // Hanya galat milik dialog; bagian di dalamnya (template waktu) punya galat sendiri yang bisa sedang tersembunyi.
+  const error = dialog.querySelector('form > .error');
   const ok = dialog.querySelector('button[value=ok]');
   error.textContent = '';
   dialog.querySelector('form').onsubmit = async (event) => {
@@ -358,6 +359,7 @@ function submit(dialog, task) {
       dialog.close();
     } catch (e) {
       error.textContent = String(e);
+      error.scrollIntoView({ block: 'nearest' });
     } finally {
       ok.disabled = false;
     }

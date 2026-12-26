@@ -180,6 +180,7 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 #editor .shut { float: right; padding: 4px 6px; margin: 0 0 4px 8px; }
 #editor .shut .icon { width: 13px; height: 13px; }
 #editor fieldset { clear: both; }
+.pair .hint { grid-column: 1 / -1; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .target { display: flex; gap: 8px; margin-top: 4px; }
 .target input { flex: 1; min-width: 0; }

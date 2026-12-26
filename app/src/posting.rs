@@ -134,7 +134,7 @@ pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
     }
     let empty: Vec<&String> = new.videos.iter().filter(|v| data.content(v).caption.trim().is_empty()).collect();
     if !empty.is_empty() {
-        return Err(format!("Belum ada caption: {}", names(&empty)));
+        return Err(format!("Belum ada caption: {}. Klik videonya di tab Konten, lalu isi caption di sebelah kiri.", names(&empty)));
     }
     let mut accounts = Vec::new();
     for target in &new.targets {
