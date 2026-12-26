@@ -105,6 +105,7 @@ Tambah akun, pilih **Shopee Video di HP (USB)**, lalu klik **Ambil dari HP**. Ca
 
 - Shopee tidak menerima video langsung dari panel, jadi video dikirim ke galeri dan yang terbaru dipilih dari sana.
 - Produk ditautkan lewat **Import Link** dari link afiliasi. Video tanpa link atau produk ditolak masuk daftar posting.
+- Setelah Posting ditekan, panel menunggu Shopee kembali ke halaman utamanya, lalu 60 detik lagi untuk unggahannya.
 - Batas caption Shopee 150 karakter termasuk hashtag. `{{caption_pendek}}` memotong caption per kalimat dan mempertahankan hashtag.
 - "Link di bawah" menjadi "produk di video ini".
 - Beberapa langkah mengetuk titik layar (persen), karena umpan video Shopee tidak selalu terbaca. Di HP dengan ukuran layar lain, sesuaikan titiknya.

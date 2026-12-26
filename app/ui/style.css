@@ -273,6 +273,8 @@ dialog textarea { margin-bottom: 12px; }
 #posts li { display: grid; grid-template-columns: 19px 34px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 19px; }
 #posts .thumb { width: 34px; height: 52px; border-radius: 4px; background: #15181d; object-fit: cover; }
 #posts p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#posts .owner { display: inline-block; margin-left: 4px; padding: 0 8px 0 6px; border: 1px solid light-dark(var(--brand), color-mix(in srgb, var(--brand) 70%, #fff)); border-radius: 5px; background: var(--brand); color: #fff; font-weight: 600; line-height: 18px; }
+#posts .owner .icon { margin-right: 5px; }
 #posts .note { color: var(--dim); }
 #posts .badge { font-weight: 600; }
 #posts .acts { display: flex; gap: 4px; }

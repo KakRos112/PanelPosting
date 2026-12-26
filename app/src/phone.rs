@@ -20,9 +20,11 @@ pub struct App {
     invite: &'static str,
     /// Tanda bawaan bahwa posting sudah selesai
     sign: &'static str,
+    /// Halaman yang terbuka setelah posting, bila isinya tidak selalu terbaca: nama activity, dan lama menunggu di sana sampai unggahannya beres (detik)
+    home: Option<(&'static str, u64)>,
 }
-const TIKTOK: App = App { kind: "tiktok", name: "TikTok", packages: &["com.ss.android.ugc.trill", "com.zhiliaoapp.musically"], invite: "keranjang kuning", sign: "Profil" };
-const SHOPEE: App = App { kind: "shopee", name: "Shopee", packages: &["com.shopee.id"], invite: "produk di video ini", sign: "click top right create icon | click post tab" };
+const TIKTOK: App = App { kind: "tiktok", name: "TikTok", packages: &["com.ss.android.ugc.trill", "com.zhiliaoapp.musically"], invite: "keranjang kuning", sign: "Profil", home: None };
+const SHOPEE: App = App { kind: "shopee", name: "Shopee", packages: &["com.shopee.id"], invite: "produk di video ini", sign: "click top right create icon | click post tab", home: Some(("HomeActivity_", 60)) };
 
 pub fn app(kind: &str) -> &'static App {
     if kind == SHOPEE.kind { &SHOPEE } else { &TIKTOK }
@@ -274,7 +276,22 @@ impl Phone<'_> {
     }
 
     /// Berhasil hanya bila `sign` tampil di aplikasinya (beberapa pilihan dipisah |) dan tombol Posting sudah tidak ada.
-    fn confirm(&self, step: &Step, sign: &str) -> Result<Published, String> {
+    fn stay(&self, seconds: u64) -> Result<(), String> {
+        for _ in 0..seconds / 5 {
+            self.rest(5000)?;
+            self.shell("input keyevent KEYCODE_WAKEUP")?;
+        }
+        Ok(())
+    }
+
+    /// Nama halaman aplikasi yang sedang tampil sama dengan halaman sesudah posting.
+    fn at_home(&self) -> Result<bool, String> {
+        let front = self.adb.foreground(self.serial)?;
+        Ok(self.app.home.is_some_and(|(page, _)| front.contains(self.app.packages[0]) && front.contains(page)))
+    }
+
+    /// `left`: sebelum Posting ditekan halamannya bukan halaman utama, jadi kembali ke sana berarti postingnya diterima.
+    fn confirm(&self, step: &Step, sign: &str, left: bool) -> Result<Published, String> {
         let limit = step.timeout.max(90.0);
         let end = Instant::now() + Duration::from_secs_f64(limit);
         while Instant::now() < end {
@@ -283,6 +300,11 @@ impl Phone<'_> {
             self.shell("input keyevent KEYCODE_WAKEUP")?;
             if !self.in_front()? {
                 continue;
+            }
+            if let (true, Some((_, stay)), true) = (left, self.app.home, self.at_home()?) {
+                // Unggahannya berlanjut di halaman ini; aplikasi tidak boleh langsung ditinggal.
+                self.stay(stay)?;
+                return Ok(Published::Sure(format!("Posting ditekan, {} kembali ke halaman utama, dan ditunggu {stay} detik untuk unggahannya.", self.app.name)));
             }
             // Beranda dengan video berputar kadang gagal dibaca; dicoba lagi.
             let Ok(nodes) = screen::read(self.adb, self.serial) else { continue };
@@ -326,10 +348,11 @@ impl Driver for Phone<'_> {
             return Err(format!("Sasarannya bukan tombol Posting, melainkan \"{}\".", names(&node).next().unwrap_or("elemen tanpa teks")));
         }
         self.go_on()?;
+        let left = !self.at_home()?;
         before()?;
         let (x, y) = node.center();
         let sign = if sign.is_empty() { self.app.sign } else { sign };
-        Ok(match self.shell(&format!("input tap {x} {y}")).and_then(|_| self.confirm(step, sign)) {
+        Ok(match self.shell(&format!("input tap {x} {y}")).and_then(|_| self.confirm(step, sign, left)) {
             Ok(published) => published,
             Err(error) => Published::Unclear(format!("Posting sudah ditekan, tetapi hasilnya tidak terbaca: {error}")),
         })

@@ -1165,6 +1165,12 @@ $('postDelete').onclick = (event) => {
   }, false, 'trash'], ['Batal', () => {}, false, 'x-circle']]);
 };
 
+/** Ikon dan nama akun di atas warna platformnya. */
+function ownerTag(owner) {
+  const tag = el('span', { className: 'owner' }, icon(PLATFORM[owner.kind][1]), owner.name);
+  tag.dataset.platform = owner.kind || 'facebook';
+  return tag;
+}
 function postRow(post) {
   const picture = el('img', { className: 'thumb', alt: '' });
   const video = videos.find((v) => v.path === post.video);
@@ -1183,7 +1189,7 @@ function postRow(post) {
   } }), 'Pilih posting ini', 'Centang satu atau beberapa, atau tahan dan seret mouse, lalu klik Hapus.');
   const line = el('li', { className: going ? 'running' : '' }, tick, picture, el('div', {},
     hint(el('p', {}, el('strong', { textContent: title })), title, detail),
-    el('p', {}, el('span', { className: `badge ${STATUS[post.status][1]}`, textContent: label }), ` ${time ? `${time} · ` : ''}`, ...(owner ? [icon(PLATFORM[owner.kind][1]), ` ${owner.name}`] : ['Akun dihapus'])),
+    el('p', {}, el('span', { className: `badge ${STATUS[post.status][1]}`, textContent: label }), ` ${time} `, owner ? ownerTag(owner) : 'Akun dihapus'),
     ...(post.note ? [hint(el('p', { className: 'note', textContent: post.note }), label, post.note)] : [])),
   el('div', { className: 'acts' }, ...postActions(post)));
   // Yang sedang berjalan tidak bisa dihapus, jadi tidak bisa dicentang.
