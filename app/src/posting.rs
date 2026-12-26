@@ -146,11 +146,14 @@ pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
         check(task).map_err(|e| format!("{}: {e}", account.name))?;
         let loose: Vec<&String> = new.videos.iter().filter(|v| data.title(v).trim().is_empty()).collect();
         if account.kind == "tiktok" && !loose.is_empty() {
-            return Err(format!("Belum dipasang ke produk di Rupa Studio, jadi produknya tidak bisa dicari di TikTok: {}", names(&loose)));
+            return Err(format!("Nama produknya belum ada, jadi tidak bisa dicari di TikTok: {}. Isi Kata kunci cari produk di sebelah kiri, atau pasang videonya ke produk di Rupa Studio.", names(&loose)));
         }
-        let bare: Vec<&String> = new.videos.iter().filter(|v| data.title(v).trim().is_empty() || data.content(v).link.trim().is_empty()).collect();
+        if account.kind == "shopee" && !loose.is_empty() {
+            return Err(format!("Nama produknya belum ada, jadi tidak bisa dicocokkan di Shopee: {}. Pilih akun Shopee, lalu isi Nama produk di sebelah kiri, atau pasang videonya ke produk di Rupa Studio.", names(&loose)));
+        }
+        let bare: Vec<&String> = new.videos.iter().filter(|v| data.content(v).link.trim().is_empty()).collect();
         if account.kind == "shopee" && !bare.is_empty() {
-            return Err(format!("Belum ada produk atau link afiliasinya, jadi tidak bisa ditautkan di Shopee: {}", names(&bare)));
+            return Err(format!("Belum ada link afiliasinya, jadi tidak bisa ditautkan di Shopee: {}. Pilih akun Shopee, lalu isi Link afiliasi di sebelah kiri.", names(&bare)));
         }
         accounts.push(account);
     }
@@ -302,7 +305,9 @@ mod tests {
         d.accounts[0].kind = "tiktok".into();
         assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("bukan untuk"));
         d.tasks[0].kind = "tiktok".into();
-        assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("Belum dipasang"));
+        assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("Nama produknya"));
+        d.contents.get_mut(&video).unwrap().keyword = "Tas biru".into();
+        assert_eq!(d.title(&video), "Tas biru", "nama yang diketik cukup");
         d.rupa.insert(crate::rupa::key(&video), crate::rupa::Product { title: "Rok".into(), ..Default::default() });
         d.draft.button = "x".repeat(31);
         assert!(add(&mut d, new(&[&video], false), NOW).unwrap_err().contains("30"));

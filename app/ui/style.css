@@ -47,7 +47,7 @@ button:disabled, fieldset:disabled { opacity: .5; cursor: default; }
 .error:empty { display: none; }
 
 body.on-phone .chrome, body:not(.on-phone) .phone { display: none !important; }
-body:not([data-kind=tiktok]) .tiktok, body:not([data-kind=shopee]) .shopee, [data-kind=tiktok] .linked, [data-kind=shopee] .titled { display: none !important; }
+body:not([data-kind=tiktok]) .tiktok, body:not([data-kind=tiktok], [data-kind=shopee]) .phone, body:not([data-kind=shopee]) .shopee, [data-kind=tiktok] .linked, [data-kind=shopee] .titled { display: none !important; }
 #steps li.inside > :nth-child(3) { padding-left: 14px; border-left: 2px solid var(--line); }
 /* Layar HP. Kotaknya mengikuti bentuk layar supaya gambar beku tepat menutupi layar langsung. */
 #stage { flex: 1; min-height: 0; container-type: size; display: grid; place-items: center; margin-bottom: 8px; }

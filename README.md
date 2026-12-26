@@ -90,7 +90,7 @@ lewat panel bila sudah selesai.
 
 Tambah akun, pilih **TikTok di HP (USB)**, pilih HP-nya, lalu klik **Ambil dari HP** untuk mengisi username. Sebelum posting atau **Jalankan**, panel membuka profil TikTok dan berhenti bila yang login akun lain. USB debugging dan USB debugging (Security settings) harus aktif.
 
-- Galeri, caption, dan jadwal sama dengan Facebook. Link dibuang dan "link di bawah" menjadi "keranjang kuning". Produknya dicari di TikTok dengan judul dari Rupa Studio.
+- Galeri, caption, dan jadwal sama dengan Facebook. Link dibuang dan "link di bawah" menjadi "keranjang kuning". Produknya dicari di TikTok dengan judul dari Rupa Studio, atau dengan nama yang diketik sendiri bila videonya belum dipasang di sana.
 - Tab **Layar HP** menampilkan layar secara langsung dan bisa diklik, digeser, serta diketik. Layar hanya dikirim selama tab itu terbuka, dan hanya bisa dilihat saat tugas berjalan.
 - **Pilih di HP** membekukan layar itu; klik elemennya di gambar. HP tidak ikut terketuk. Escape membatalkan.
 - **Bila muncul** sampai **Akhir bagian** hanya dijalankan bila sasarannya tampil. Isi langkah "Tulis judul lagu" dan titik "Pakai lagu di baris 2" menentukan lagu pengganti.

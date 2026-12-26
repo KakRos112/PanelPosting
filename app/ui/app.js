@@ -435,7 +435,7 @@ const content = (path = data.draft.video) => data.contents[path] || product(path
 function showOrigin() {
   const from = product();
   const edited = data.contents[data.draft.video];
-  $('product').textContent = from ? `${from.code} · ${from.title}` : data.draft.video ? 'Video ini belum dipasang ke produk di Rupa Studio.' : '';
+  $('product').textContent = from ? `${from.code} · ${from.title}` : data.draft.video ? `Video ini belum dipasang ke produk di Rupa Studio.${onPhone() ? ' Isi sendiri nama produknya di bawah.' : ''}` : '';
   $('origin').hidden = !(from && edited && FIELDS.some((key) => edited[key] !== from.content[key]));
 }
 $('revert').onclick = async () => {
@@ -477,6 +477,10 @@ function showDetail() {
   // Kolom yang sedang diketik tidak ditimpa.
   for (const key of FIELDS) if (document.activeElement !== $(key)) $(key).value = content()[key];
   $('buttonLabel').textContent = onPhone() ? 'Teks di keranjang (paling banyak 30 karakter), berlaku untuk semua video' : 'Teks tombol produk, berlaku untuk semua video';
+  // Di Shopee namanya hanya untuk mencocokkan produk dari link, jadi cukup diisi bila Rupa Studio tidak punya.
+  const shopee = document.body.dataset.kind === 'shopee';
+  $('keywordBox').hidden = shopee && !!product();
+  $('keywordLabel').textContent = shopee ? 'Nama produk, samakan dengan awal namanya di Shopee' : 'Kata kunci cari produk di TikTok';
   $('keyword').placeholder = '';
   if (video && onPhone()) invoke('keyword', { video: video.path }).then((word) => ($('keyword').placeholder = word));
   showOrigin();

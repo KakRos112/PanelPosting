@@ -224,7 +224,8 @@ impl Data {
 
     /// Judul produk dari Rupa Studio untuk satu video.
     pub fn title(&self, video: &str) -> String {
-        self.rupa.get(&crate::rupa::key(video)).map(|p| p.title.clone()).unwrap_or_default()
+        // Video yang belum dipasang di Rupa Studio memakai nama yang diketik sendiri.
+        self.rupa.get(&crate::rupa::key(video)).map(|p| p.title.clone()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| self.content(video).keyword.trim().into())
     }
 
     /// Lengkapi data baru, atau pindahkan data versi pertama (satu daftar langkah, satu caption).
