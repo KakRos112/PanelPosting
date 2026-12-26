@@ -50,7 +50,7 @@ dipindah ke luar layar dan dilepas dari taskbar, jadi halamannya tetap ada dan b
    Satu video ke dua tujuan menjadi dua baris, jadi kegagalan di satu tempat tidak mengulang yang lain. Pilihan tujuan diingat per subfolder konten.
    Saat menjadwalkan, **Waktu posting** memilih template jam dalam sehari, misalnya 08.00, 12.00, 19.00. Tiap video memakai jam kosong berikutnya dan
    berlanjut ke hari sesudahnya. Template bisa diubah, dibuat sendiri, atau dihapus dari dialog itu.
-3. Caption, link, hashtag, dan teks tombol dikunci saat itu. Hasilnya ada di tab **Posting**.
+3. Caption, link, hashtag, dan teks tombol dikunci saat itu. Hasilnya ada di tab **Posting**. Di sana beberapa posting bisa dicentang atau diseret sekaligus, lalu dihapus.
 
 - **Terposting**: Publish ditekan dan jendela pembuat Reel tertutup, atau teks tanda berhasil di langkahnya muncul.
 - **Gagal**: berhenti sebelum Publish ditekan, jadi aman dicoba lagi.

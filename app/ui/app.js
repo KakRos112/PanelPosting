@@ -783,14 +783,14 @@ function showPicked() {
   $('pickBar').hidden = !picked.size;
   $('pickCount').textContent = `${picked.size} dipilih`;
 }
-/** Seret mouse di galeri untuk mencentang semua kartu yang tersentuh kotak. Mulai dari kartu bercentang berarti melepas centangnya. */
-$('gallery').addEventListener('pointerdown', (event) => {
-  const gallery = $('gallery');
+/** Seret mouse di `gallery` untuk mencentang semua isi yang tersentuh kotak. Mulai dari yang bercentang berarti melepas centangnya.
+    `key` adalah nama data penanda isinya, `still` bagian yang tidak memulai seretan. */
+const dragPick = (gallery, picked, key, still, { count, cancel, done }) => gallery.addEventListener('pointerdown', (event) => {
   const area = () => gallery.getBoundingClientRect();
-  if (event.button !== 0 || event.pointerType === 'touch' || event.target.closest('video, .film')) return;
+  if (event.button !== 0 || event.pointerType === 'touch' || event.target.closest(still)) return;
   if (event.clientX - area().left > gallery.clientWidth + gallery.clientLeft) return;
-  const card = event.target.closest('.clip');
-  const on = !card || !picked.has(card.dataset.path);
+  const card = event.target.closest(`[data-${key}]`);
+  const on = !card || !picked.has(card.dataset[key]);
   const before = new Set(picked);
   // Titik awal dicatat menurut isi galeri, supaya tetap di tempatnya saat galeri tergulung.
   const inside = (x, y) => [x - area().left, y - area().top + gallery.scrollTop];
@@ -811,7 +811,8 @@ $('gallery').addEventListener('pointerdown', (event) => {
     Object.assign($('lasso').style, { left: `${left}px`, top: `${from}px`, width: `${right - left}px`, height: `${Math.max(0, to - from)}px` });
     for (const item of gallery.children) {
       const c = item.getBoundingClientRect();
-      const { path } = item.dataset;
+      const path = item.dataset[key];
+      if (!path) continue;
       const hit = c.left < right && c.right > left && c.top < bottom && c.bottom > top;
       const now = hit ? on : before.has(path);
       if (now === picked.has(path)) continue;
@@ -820,7 +821,7 @@ $('gallery').addEventListener('pointerdown', (event) => {
       item.querySelector('.tick').checked = now;
     }
     // Bilah tombolnya baru muncul saat selesai; kalau muncul sekarang, galeri bergeser di bawah mouse.
-    $('pickCount').textContent = `${picked.size} dipilih`;
+    count();
     frame = requestAnimationFrame(draw);
   };
   const move = (e) => {
@@ -841,9 +842,9 @@ $('gallery').addEventListener('pointerdown', (event) => {
     if (!keep) {
       picked.clear();
       for (const path of before) picked.add(path);
-      mark();
+      cancel();
     }
-    showPicked();
+    done();
     // Klik yang mengikuti seretan tidak boleh ikut membuka, memutar, atau mencentang video.
     const stop = (e) => {
       e.preventDefault();
@@ -864,6 +865,7 @@ $('gallery').addEventListener('pointerdown', (event) => {
   } };
   for (const [name, act] of Object.entries(events)) addEventListener(name, act, true);
 });
+dragPick($('gallery'), picked, 'path', 'video, .film', { count: () => ($('pickCount').textContent = `${picked.size} dipilih`), cancel: mark, done: showPicked });
 $('pickAll').onclick = () => {
   for (const card of $('gallery').children) picked.add(card.dataset.path);
   mark();
@@ -1133,6 +1135,36 @@ function postActions(post) {
   return list;
 }
 
+/** ID posting yang dicentang di daftar. */
+const postPicked = new Set();
+function showPostBar() {
+  $('postBar').hidden = !postPicked.size;
+  $('postPicked').textContent = `${postPicked.size} dipilih`;
+}
+dragPick($('posts'), postPicked, 'id', '.acts', { count: () => ($('postPicked').textContent = `${postPicked.size} dipilih`), cancel: () => showPosts(), done: showPostBar });
+$('postAll').onclick = () => {
+  for (const row of $('posts').children) if (row.dataset.id) postPicked.add(row.dataset.id);
+  showPosts();
+};
+$('postNone').onclick = () => {
+  postPicked.clear();
+  showPosts();
+};
+$('postDelete').onclick = (event) => {
+  event.stopPropagation();
+  const box = $('postDelete').getBoundingClientRect();
+  const ids = [...postPicked];
+  const waiting = data.postings.filter((p) => postPicked.has(p.id) && p.status === 'waiting').length;
+  menu(box.left, box.bottom + 4, [[`Ya, hapus ${ids.length} posting${waiting ? ` (${waiting} jadwal batal)` : ''}`, async () => {
+    try {
+      await change('delete_postings', { ids });
+      showPosts();
+    } catch (error) {
+      notice(String(error), 'fail');
+    }
+  }, false, 'trash'], ['Batal', () => {}, false, 'x-circle']]);
+};
+
 function postRow(post) {
   const picture = el('img', { className: 'thumb', alt: '' });
   const video = videos.find((v) => v.path === post.video);
@@ -1143,11 +1175,20 @@ function postRow(post) {
   const time = post.done ? when(post.done) : post.time <= Date.now() ? '' : when(post.time);
   const label = post.status === 'waiting' && post.time <= Date.now() ? 'Menunggu giliran' : STATUS[post.status][0];
   const detail = [`Tombol: ${post.button || '-'}`, post.note, post.content.caption].filter(Boolean).join('. ');
-  return el('li', {}, picture, el('div', {},
+  const going = ['running', 'publishing'].includes(post.status);
+  const tick = hint(el('input', { type: 'checkbox', className: 'tick', checked: postPicked.has(post.id), disabled: going, onchange: () => {
+    if (tick.checked) postPicked.add(post.id);
+    else postPicked.delete(post.id);
+    showPostBar();
+  } }), 'Pilih posting ini', 'Centang satu atau beberapa, atau tahan dan seret mouse, lalu klik Hapus.');
+  const line = el('li', { className: going ? 'running' : '' }, tick, picture, el('div', {},
     hint(el('p', {}, el('strong', { textContent: title })), title, detail),
     el('p', {}, el('span', { className: `badge ${STATUS[post.status][1]}`, textContent: label }), ` ${time ? `${time} · ` : ''}`, ...(owner ? [icon(PLATFORM[owner.kind][1]), ` ${owner.name}`] : ['Akun dihapus'])),
     ...(post.note ? [hint(el('p', { className: 'note', textContent: post.note }), label, post.note)] : [])),
   el('div', { className: 'acts' }, ...postActions(post)));
+  // Yang sedang berjalan tidak bisa dihapus, jadi tidak bisa dicentang.
+  if (!going) line.dataset.id = post.id;
+  return line;
 }
 
 const ACTIVE = ['publishing', 'running', 'waiting'];
@@ -1206,6 +1247,10 @@ function showPosts() {
     const [x, y] = [now.includes(a.status), now.includes(b.status)];
     return x !== y ? y - x : x ? a.time - b.time : b.done - a.done || b.time - a.time;
   });
+  // Hanya yang terlihat yang boleh ikut terhapus.
+  const free = new Set(list.filter((p) => !['running', 'publishing'].includes(p.status)).map((p) => p.id));
+  for (const id of postPicked) if (!free.has(id)) postPicked.delete(id);
+  if ($('lasso').hidden) showPostBar();
   const top = $('posts').scrollTop;
   $('posts').replaceChildren(...list.map(postRow));
   if (!list.length) $('posts').append(el('li', { className: 'empty', textContent: data.postings.length ? 'Tidak ada posting yang cocok dengan saringan ini.' : 'Belum ada posting. Centang video di tab Konten, lalu klik Posting sekarang atau Jadwalkan.' }));

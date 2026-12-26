@@ -221,6 +221,11 @@ pub fn act(data: &mut Data, id: &str, action: &str, time: Option<u64>, now: u64)
     Ok(())
 }
 
+/// Hapus beberapa posting dari daftar. Yang sedang berjalan dilewati.
+pub fn remove(data: &mut Data, ids: &[String]) {
+    data.postings.retain(|p| matches!(p.status, Running | Publishing) || !ids.contains(&p.id));
+}
+
 /// Sisa pekerjaan dari aplikasi yang ditutup di tengah jalan. Hasilnya true bila ada yang berubah.
 pub fn recover(data: &mut Data, now: u64) -> bool {
     let mut any = false;
@@ -326,6 +331,15 @@ mod tests {
         add(&mut d, with(vec![NOW + 90 * MINUTE]), NOW).unwrap();
         assert_eq!((d.postings[0].time, d.plan.as_str()), (NOW + 90 * MINUTE, "p"));
         assert_ne!(d.gap, [7, 7]);
+    }
+
+    #[test]
+    fn many_are_removed_but_never_a_running_one() {
+        let item = |id: &str, status| Posting { id: id.into(), status, ..Default::default() };
+        let mut d = data(&video());
+        d.postings = vec![item("a", Failed), item("b", Running), item("c", Publishing), item("d", Waiting), item("e", Posted)];
+        remove(&mut d, &["a", "b", "c", "d", "tidak ada"].map(String::from));
+        assert_eq!(d.postings.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["b", "c", "e"]);
     }
 
     #[test]

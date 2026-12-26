@@ -951,6 +951,16 @@ fn set_posting(handle: AppHandle, app: Shared, id: String, action: String, time:
     Ok(data)
 }
 
+#[tauri::command(async)]
+fn delete_postings(handle: AppHandle, app: Shared, ids: Vec<String>) -> Result<Data, String> {
+    let data = app.change(|d| {
+        posting::remove(d, &ids);
+        Ok(())
+    })?;
+    postings_changed(&handle, &data);
+    Ok(data)
+}
+
 /// Kerjakan posting yang jamnya sudah tiba, satu per satu. Jalan terus selama aplikasi hidup, juga di tray.
 fn schedule(handle: AppHandle) {
     let app = handle.state::<App>();
@@ -1080,7 +1090,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste,
-            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, session, show_step, read_log, clear_log, read_shot, view::compact, view::to_tray
+            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, delete_postings, session, show_step, read_log, clear_log, read_shot, view::compact, view::to_tray
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")

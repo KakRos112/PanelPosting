@@ -66,13 +66,19 @@
         <button id="pickAll" data-icon="check-square" aria-label="Pilih semua" data-tip="Centang semua video yang sedang tampil.">Semua</button>
         <button id="pickNone" data-icon="x" aria-label="Batal pilih" data-tip="Hapus semua centang.">Batal</button>
       </div>
-      <div id="lasso" hidden></div>
       <div id="gallery"></div>
     </div>
     <div id="postsPane" class="pane" role="tabpanel" aria-labelledby="tabPosts" hidden>
       <div id="postPlace" class="chips" role="group" aria-label="Saring platform"></div>
       <div id="postFilter" class="chips" role="group" aria-label="Saring status"></div>
       <p class="hint">Jadwal berjalan selama panel terbuka atau di tray, dan PC tidak tidur.</p>
+      <div id="postBar" class="bar" hidden>
+        <strong id="postPicked"></strong>
+        <button id="postDelete" class="danger" data-icon="trash" aria-label="Hapus yang dicentang" data-tip="Menghapus catatannya dan membatalkan yang masih terjadwal. Postingan yang sudah tayang tidak berubah, tetapi videonya dianggap belum pernah diposting.">Hapus</button>
+        <span class="grow"></span>
+        <button id="postAll" data-icon="check-square" aria-label="Pilih semua" data-tip="Centang semua posting yang sedang tampil.">Semua</button>
+        <button id="postNone" data-icon="x" aria-label="Batal pilih" data-tip="Hapus semua centang.">Batal</button>
+      </div>
       <ol id="posts" aria-label="Daftar posting"></ol>
     </div>
     <div id="screenPane" class="pane" role="tabpanel" aria-labelledby="tabScreen" hidden>
@@ -127,6 +133,7 @@
     <ol id="log" aria-label="Log langkah" tabindex="0"></ol>
   </section>
 </main>
+<div id="lasso" hidden></div>
 
 <div id="tip" role="tooltip" hidden><strong></strong><span></span></div>
 <menu id="menu" role="menu" hidden></menu>
