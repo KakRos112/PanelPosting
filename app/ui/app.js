@@ -56,7 +56,7 @@ const ABOUT = {
   publish: 'Menekan tombol Post, lalu memastikan postingnya berhasil. Wajib ada satu di tugas yang dijadwalkan. Lewat Jalankan atau Coba, panel berhenti di sini tanpa menekannya.',
   halt: 'Berhenti supaya sisanya kamu kerjakan sendiri. Tugas yang berhenti sebelum Publikasikan tidak bisa dijadwalkan.',
   close: 'Menutup Chrome. Login tetap tersimpan.',
-  window: 'Menyembunyikan atau menampilkan jendela Chrome untuk tugas ini saja. Taruh di langkah 1 supaya jendelanya tidak sempat muncul.',
+  window: 'Menyembunyikan atau menampilkan jendela Chrome untuk tugas ini saja (mode headless). Selalu menjadi langkah 1, supaya jendelanya tidak sempat muncul.',
   note: 'Judul untuk mengelompokkan langkah di daftar. Tidak menjalankan apa pun.',
 };
 const PHONE_ABOUT = {
@@ -1773,6 +1773,7 @@ function row(step, index) {
       hint(result, RESULT[now], need ? `Klik langkah ini, lalu pilih elemennya di ${DEVICE()}.` : results[step.id].text);
     }
     const look = acts()[step.action]?.[1] ? [hint(el('button', { type: 'button', tabIndex: -1, disabled: busy, onclick: () => showStep(step) }, icon('eye')), `Tunjukkan di ${DEVICE()}`, onPhone() ? 'Membekukan tab Layar HP dan menandai elemen langkah ini, tanpa mengetuknya.' : 'Menandai elemen langkah ini di halaman selama 4 detik, tanpa mengkliknya.')] : [];
+    if (step.action === 'window') look.push(hint(el('span', { className: 'dim kind', role: 'img' }, icon('lock-key')), 'Tetap di langkah 1', 'Jendela Chrome berlaku sejak tugas dimulai, jadi tidak bisa dipindah. Bisa dimatikan atau dihapus lewat klik kanan.'));
     li.append(result, el('div', { className: 'acts' }, ...look, act('play', 'Coba langkah ini', 'Menjalankan satu langkah ini saja. Klik kanan untuk menjalankan dari sini sampai selesai.')));
   }
   li.dataset.id = step.id;
@@ -1823,11 +1824,18 @@ $('work').addEventListener('pointerdown', (event) => {
   if (selected) closeEditor();
 });
 
+/** Jendela Chrome berlaku sejak tugas dimulai, jadi hanya ada satu dan selalu di langkah 1. */
+const pinned = (index) => index === 0 && steps()[0]?.action === 'window';
+function pin(list) {
+  const index = list.findIndex((s) => s.action === 'window');
+  if (index > 0) list.unshift(...list.splice(index, 1));
+}
 /** Ubah susunan langkah, pilih langkah `next`, lalu simpan. */
 function arrange(edit, next = selected) {
   if (locked()) return;
   remember();
   edit(steps());
+  pin(steps());
   selected = next;
   later('steps');
   render();
@@ -1836,6 +1844,7 @@ const fresh = (step) => ({ ...step, id: crypto.randomUUID() });
 const blank = () => fresh({ label: '', action: 'click', by: onPhone() ? 'text' : 'xpath', target: '', near: '', value: '', timeout: 20, optional: false, off: false });
 
 function insert(step) {
+  if (step.action === 'window' && steps().some((s) => s.action === 'window')) return notice('Tugas ini sudah punya langkah Jendela Chrome.', 'fail');
   arrange((list) => list.splice(at() < 0 ? list.length : at() + 1, 0, step), step.id);
 }
 function remove() {
@@ -1885,7 +1894,7 @@ $('steps').onkeydown = (event) => {
   const act = event.ctrlKey ? { c: commands.copy, v: commands.paste, d: commands.duplicate }[key] : key === 'delete' && remove;
   if (move && event.altKey) {
     const to = index + move;
-    if (to >= 0 && to < steps().length) arrange((list) => list.splice(to, 0, ...list.splice(index, 1)));
+    if (to >= 0 && to < steps().length && !pinned(index) && !pinned(to)) arrange((list) => list.splice(to, 0, ...list.splice(index, 1)));
   } else if (move) select(steps()[index + move]?.id ?? selected);
   else if (act) act();
   else return;
@@ -1899,7 +1908,7 @@ $('steps').onpointerdown = (event) => {
   select(id);
   const list = $('steps');
   list.focus({ preventScroll: true });
-  if (locked()) return;
+  if (locked() || pinned(at())) return;
   const start = event.clientY;
   let to = null;
   const rows = () => [...list.children];
@@ -1911,6 +1920,7 @@ $('steps').onpointerdown = (event) => {
     if (e.clientY > box.bottom - 20) list.scrollTop += 12;
     to = rows().findIndex((li) => e.clientY < li.getBoundingClientRect().top + li.offsetHeight / 2);
     if (to < 0) to = steps().length;
+    if (pinned(to)) to = 1;
     clear();
     if (to < steps().length) rows()[to].classList.add('drop-before');
     else rows().at(-1).classList.add('drop-after');
@@ -1953,12 +1963,14 @@ function drawEditor() {
     if (key === 'action' && ['product', 'close', 'home', 'window'].includes(value) && !step.label.trim()) step.label = acts()[value][0];
     if (key === 'action' && value === 'window') Object.assign(step, { value: 'Sembunyikan' });
     step[key] = value;
+    if (key === 'action' && value === 'window') pin(steps());
     // Yang gagal baru saja diperbaiki, jadi pesannya tidak berlaku lagi.
     if (!busy && results[step.id]?.state === 'fail') clearNotice();
     delete results[step.id];
     later('steps');
     drawSteps();
     if (redraw) drawEditor();
+    if (key === 'action' && value === 'window') $('steps').scrollTop = 0;
   };
   const input = (label, key, props = {}, tag = 'input') =>
     el('label', {}, label, el(tag, { value: step[key], spellcheck: false, oninput: (e) => save(key, e.target.value), ...props }));
@@ -1966,7 +1978,7 @@ function drawEditor() {
     el('label', {}, label, el('select', { onchange: (e) => save(key, e.target.value, true) },
       ...Object.entries(list).map(([value, name]) => el('option', { value, textContent: name, selected: step[key] === value }))));
   /** Seperti `choice`, tetapi tiap pilihannya punya penjelasan saat ditunjuk mouse. Pilihan bawaan browser tidak bisa. */
-  const explained = (label, key, list, tell, look) => {
+  const explained = (label, key, list, tell, look, off = () => false) => {
     const now = list[step[key]] ?? step[key];
     const node = hint(el('button', { type: 'button', className: 'select', ariaHasPopup: 'menu', onclick: (event) => {
       event.stopPropagation();
@@ -1974,7 +1986,7 @@ function drawEditor() {
       menu(box.left, box.bottom + 4, Object.entries(list).map(([value, name]) => [name, () => {
         if (value !== step[key]) save(key, value, true);
         $('editor').querySelector(`[data-key=${key}]`)?.focus();
-      }, false, look(value), value === step[key], '', tell(value)]));
+      }, off(value), look(value), value === step[key], '', off(value) ? 'Tugas ini sudah punya langkah ini, di langkah 1.' : tell(value)]));
       $('menu').querySelector('[aria-current=true]')?.focus();
     } }, el('span', { textContent: now }), icon('caret-down')), `${label}: ${now}`, tell(step[key]));
     node.dataset.key = key;
@@ -2002,7 +2014,7 @@ function drawEditor() {
   const least = step.action === 'publish' ? 90 : 0.1;
   if (failed) extra.push(el('p', { className: 'error', textContent: failed }));
   extra.push(hint(el('button', { type: 'button', className: 'only shut', onclick: closeEditor }, icon('x')), 'Tutup isian', 'Perubahan sudah tersimpan sendiri. Escape atau klik area kosong juga menutup.'));
-  parts.push(el('div', { className: 'pair' }, explained('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]])), about, (k) => KIND[k]), input('Nama langkah', 'label')));
+  parts.push(el('div', { className: 'pair' }, explained('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]])), about, (k) => KIND[k], (k) => k === 'window' && step.action !== k && steps().some((s) => s.action === k)), input('Nama langkah', 'label')));
   if (needs) {
     const pick = hint(el('button', { type: 'button', className: 'only', disabled: busy, onclick: () => pickFor(step) }, icon('crosshair')),
       `Pilih di ${DEVICE()}`, onPhone() ? 'Klik tombol ini, lalu klik elemennya di tab Layar HP. HP tidak ikut terketuk.' : 'Klik tombol ini, lalu klik elemennya di jendela Chrome. Sasarannya terisi sendiri.');

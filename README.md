@@ -118,7 +118,7 @@ Tambah akun, pilih **Shopee Video di HP (USB)**, lalu klik **Ambil dari HP**. Ca
 - Bilah di atas panel menampilkan tujuan, video, langkah, dan antrean berikutnya di akun atau tab mana pun. Yang gagal tetap tampil sampai ditutup.
 - Kotak kecil di kanan bawah layar muncul sekitar 12 detik sebelum posting terjadwal, juga saat panel di tray.
 - Jendela Chrome yang tampak ditutup lapisan gelap yang menahan mouse dan keyboard sampai tugasnya selesai.
-- Langkah **Jendela Chrome** menyembunyikan atau menampilkan jendelanya untuk satu tugas saja. Di langkah 1, jendelanya tidak sempat muncul.
+- Langkah **Jendela Chrome** menyembunyikan atau menampilkan jendelanya untuk satu tugas saja. Langkah ini hanya satu per tugas dan selalu di langkah 1, supaya jendelanya tidak sempat muncul.
 
 ## Mode terang dan gelap
 

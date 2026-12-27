@@ -171,6 +171,8 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 #steps .acts button:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
 #steps .kind { display: flex; align-items: center; justify-content: center; }
 #steps .kind .icon { width: 18px; height: 18px; }
+#steps .acts .kind { width: 30px; }
+#steps .acts .kind .icon { width: 16px; height: 16px; }
 #steps .result .icon { width: 18px; height: 18px; }
 #steps li.run .result .icon, .job.run > .icon, [data-pick].wait .icon, #loading .icon { animation: spin 1s linear infinite; color: var(--blue); }
 @keyframes spin { to { transform: rotate(360deg); } }
