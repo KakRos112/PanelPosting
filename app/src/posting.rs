@@ -229,6 +229,15 @@ pub fn remove(data: &mut Data, ids: &[String]) {
     data.postings.retain(|p| matches!(p.status, Running | Publishing) || !ids.contains(&p.id));
 }
 
+/// Posting sekarang untuk beberapa sekaligus, dikerjakan bergiliran. Yang sudah atau mungkin sudah terposting dilewati.
+pub fn retry(data: &mut Data, ids: &[String], now: u64) -> Result<(), String> {
+    let list: Vec<String> = data.postings.iter().filter(|p| matches!(p.status, Waiting | Missed | Failed) && ids.contains(&p.id)).map(|p| p.id.clone()).collect();
+    if list.is_empty() {
+        return Err("Tidak ada yang bisa diposting dari yang dicentang.".into());
+    }
+    list.iter().try_for_each(|id| act(data, id, "time", Some(now), now))
+}
+
 /// Sisa pekerjaan dari aplikasi yang ditutup di tengah jalan. Hasilnya true bila ada yang berubah.
 pub fn recover(data: &mut Data, now: u64) -> bool {
     let mut any = false;
@@ -343,6 +352,17 @@ mod tests {
         d.postings = vec![item("a", Failed), item("b", Running), item("c", Publishing), item("d", Waiting), item("e", Posted)];
         remove(&mut d, &["a", "b", "c", "d", "tidak ada"].map(String::from));
         assert_eq!(d.postings.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["b", "c", "e"]);
+    }
+
+    #[test]
+    fn many_are_retried_but_never_a_possibly_posted_one() {
+        let item = |id: &str, status| Posting { id: id.into(), status, time: 1, note: "x".into(), ..Default::default() };
+        let mut d = data(&video());
+        d.postings = vec![item("a", Failed), item("b", Check), item("c", Posted), item("d", Running), item("e", Missed), item("f", Failed)];
+        retry(&mut d, &["a", "b", "c", "d", "e"].map(String::from), NOW).unwrap();
+        assert_eq!(d.postings.iter().map(|p| p.status).collect::<Vec<_>>(), [Waiting, Check, Posted, Running, Waiting, Failed]);
+        assert_eq!((d.postings[0].time, d.postings[0].note.as_str(), due(&d, NOW).unwrap().id.as_str()), (NOW, "", "a"));
+        assert!(retry(&mut d, &["b", "c"].map(String::from), NOW).is_err());
     }
 
     #[test]

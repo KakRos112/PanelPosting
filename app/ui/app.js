@@ -1175,8 +1175,11 @@ function postActions(post) {
 
 /** ID posting yang dicentang di daftar. */
 const postPicked = new Set();
+/** Yang dicentang dan pasti belum terposting. */
+const retryable = () => data.postings.filter((p) => postPicked.has(p.id) && ['waiting', 'missed', 'failed'].includes(p.status)).map((p) => p.id);
 function showPostBar() {
   $('postBar').hidden = !postPicked.size;
+  $('postRetry').hidden = !retryable().length;
   $('postPicked').textContent = `${postPicked.size} dipilih`;
 }
 dragPick($('posts'), postPicked, 'id', '.acts', { count: () => ($('postPicked').textContent = `${postPicked.size} dipilih`), cancel: () => showPosts(), done: showPostBar });
@@ -1187,6 +1190,17 @@ $('postAll').onclick = () => {
 $('postNone').onclick = () => {
   postPicked.clear();
   showPosts();
+};
+$('postRetry').onclick = (event) => {
+  event.stopPropagation();
+  const box = $('postRetry').getBoundingClientRect();
+  const ids = retryable();
+  const skipped = postPicked.size - ids.length;
+  menu(box.left, box.bottom + 4, [[`Ya, posting ${ids.length} sekarang${skipped ? ` (${skipped} dilewati)` : ''}`, async () => {
+    await change('retry_postings', { ids });
+    postPicked.clear();
+    showPosts();
+  }, false, 'paper-plane-tilt'], ['Batal', () => {}, false, 'x-circle']]);
 };
 $('postDelete').onclick = (event) => {
   event.stopPropagation();
@@ -1224,7 +1238,7 @@ function postRow(post) {
     if (tick.checked) postPicked.add(post.id);
     else postPicked.delete(post.id);
     showPostBar();
-  } }), 'Pilih posting ini', 'Centang satu atau beberapa, atau tahan dan seret mouse, lalu klik Hapus.');
+  } }), 'Pilih posting ini', 'Centang satu atau beberapa, atau tahan dan seret mouse, lalu klik Posting sekarang atau Hapus.');
   const play = hint(el('button', { type: 'button', className: 'film-open', onclick: () => showFilm(post) }, picture, icon('play')), 'Putar video', fileName(post.video));
   const line = el('li', { className: going ? 'running' : '' }, tick, play, el('div', {},
     hint(el('p', {}, el('strong', { textContent: title })), title, detail),
