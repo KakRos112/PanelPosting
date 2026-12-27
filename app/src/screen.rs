@@ -104,6 +104,27 @@ pub fn find<'a>(nodes: &'a [Node], by: &str, target: &str, near: &str) -> Option
         })
 }
 
+/// Tombol atas di popup dua tombol yang teksnya tidak terbaca. TikTok kadang hanya memberi kotak dan dua garis pembatasnya:
+/// tombol atas ada di antara kedua garis, tombol bawah di antara garis kedua dan tepi kotak.
+pub fn unnamed_popup(nodes: &[Node]) -> Option<Node> {
+    if nodes.iter().any(|n| !n.text.is_empty() || !n.desc.is_empty()) {
+        return None;
+    }
+    let screen = nodes.iter().map(|n| n.rect[2]).max()?;
+    let mut lines: Vec<[i32; 4]> = nodes.iter().map(|n| n.rect).filter(|r| r[3] - r[1] <= 4).collect();
+    lines.sort_by_key(|r| r[1]);
+    let &[first, second] = lines.as_slice() else { return None };
+    let (left, right) = (first[0], first[2]);
+    let same = |r: &[i32; 4]| r[0] == left && r[2] == right;
+    // Popup ada di tengah dan tidak selebar layar.
+    if !same(&second) || left <= 0 || (left + right - screen).abs() > 4 {
+        return None;
+    }
+    let high = second[1] - first[3];
+    let boxed = nodes.iter().any(|n| same(&n.rect) && n.rect[1] < first[1] && (n.rect[3] - second[3] - high).abs() <= high / 5);
+    (high >= 40 && boxed).then(|| Node { rect: [left, first[3], right, second[1]], ..Default::default() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +163,30 @@ mod tests {
         assert!(find(&nodes, "text", "Tamb", "").is_none());
         assert!(find(&nodes, "contains", "Tamb", "").is_some());
         assert!(find(&nodes, "contains", " ", "").is_none(), "sasaran kosong tidak cocok dengan apa pun");
+    }
+
+    /// Popup "Tambahkan produk?" TikTok 47.0.3 yang teksnya tidak terbaca.
+    fn popup() -> Vec<Node> {
+        [[0, 0, 1080, 2177], [155, 878, 925, 1523], [155, 1046, 925, 1202], [155, 1258, 925, 1259], [155, 1390, 925, 1391]].map(|r| node("", r)).to_vec()
+    }
+
+    #[test]
+    fn unnamed_popup_gives_its_upper_button() {
+        assert_eq!(unnamed_popup(&popup()).unwrap().center(), (540, 1324));
+    }
+
+    #[test]
+    fn other_screens_are_not_a_popup() {
+        assert!(unnamed_popup(&market()).is_none());
+        assert!(unnamed_popup(&[]).is_none());
+        for gone in 1..5 {
+            let mut nodes = popup();
+            nodes.remove(gone);
+            assert_eq!(unnamed_popup(&nodes).is_some(), gone == 2, "tanpa elemen {gone}");
+        }
+        let mut nodes = popup();
+        nodes.push(node("Hapus draf?", [200, 900, 800, 960]));
+        assert!(unnamed_popup(&nodes).is_none(), "popup yang terbaca dicari lewat teksnya");
     }
 
     #[test]

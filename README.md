@@ -59,6 +59,8 @@ dipindah ke luar layar dan dilepas dari taskbar, jadi halamannya tetap ada dan b
 - **Perlu dicek**: Publish sudah ditekan tetapi hasilnya tidak jelas. Tidak pernah diulang otomatis; tandai dulu berhasil atau gagal.
 - **Terlewat**: panel atau PC mati saat jamnya tiba lebih dari 5 menit. Menunggu keputusanmu.
 
+Di **Semua** dan **Menunggu**, tombol **Hari ini** dan **Besok** menyaring daftar menurut hari postingnya.
+
 Jadwal hanya berjalan selama panel terbuka atau di tray dan PC tidak tidur.
 
 Di kanan tab, jumlah posting yang menunggu, terposting, gagal, perlu dicek, dan terlewat serta jam berikutnya tampil bergantian tiap 4 detik. Klik untuk info berikutnya; arahkan mouse untuk menahannya dan melihat semuanya sekaligus.

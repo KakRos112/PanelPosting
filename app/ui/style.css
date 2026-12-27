@@ -356,3 +356,8 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--blue); outline-off
 #postFilter button:hover { color: var(--text); }
 #postFilter button[aria-pressed=true] { background: color-mix(in srgb, var(--text) 9%, var(--card)); color: var(--text); font-weight: 600; box-shadow: inset 0 -3px var(--blue); }
 #postFilter button:focus-visible { outline-offset: -3px; }
+/* Tingginya tetap, supaya daftar tidak bergeser saat saringan hari disembunyikan. */
+#postInfo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 32px; margin-bottom: 8px; flex: none; }
+#postInfo .hint { flex: 1 1 170px; margin: 0; }
+#postDay { flex: 0 1 auto; margin: 0; }
+#postDay button { white-space: nowrap; }

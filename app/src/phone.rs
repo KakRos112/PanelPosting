@@ -262,7 +262,7 @@ impl Phone<'_> {
     fn peek(&self, node: &Node) -> Result<String, String> {
         let tap = |node: &Node| self.shell(&format!("input tap {} {}", node.center().0, node.center().1));
         let name = |nodes: &[Node]| screen::find(nodes, "contains", NAME, "").map(|n| n.text.trim().to_string()).filter(|t| !t.is_empty());
-        let ask = |nodes: &[Node]| screen::find(nodes, "text", "Tambah", "Tambahkan produk?").cloned();
+        let ask = |nodes: &[Node]| screen::find(nodes, "text", "Tambah", "Tambahkan produk?").cloned().or_else(|| screen::unnamed_popup(nodes));
         tap(node)?;
         let mut found = self.until(20, |nodes| name(nodes).map(Ok).or_else(|| ask(nodes).map(Err)))?;
         if let Some(Err(button)) = &found {
@@ -393,10 +393,12 @@ impl Phone<'_> {
             }
             "scroll" => {
                 let (w, h) = self.adb.display(self.serial)?;
-                let (low, high) = (h * 7 / 10, h * 3 / 10);
-                let (from, to) = if value.trim().eq_ignore_ascii_case("atas") { (high, low) } else { (low, high) };
-                self.shell(&format!("input swipe {x} {from} {x} {to} 400", x = w / 2))?;
-                ok(format!("Digulir ke {}", if from < to { "atas" } else { "bawah" }))
+                let (up, far) = scroll(value);
+                let (low, high) = (h * (100 + far) / 200, h * (100 - far) / 200);
+                let (from, to) = if up { (high, low) } else { (low, high) };
+                // Kecepatannya sama dan pelan untuk semua jarak, supaya layarnya tidak meluncur melewati jarak yang diminta.
+                self.shell(&format!("input swipe {x} {from} {x} {to} {}", far * 50, x = w / 2))?;
+                ok(format!("Digulir ke {} {far}% layar", if up { "atas" } else { "bawah" }))
             }
             "delay" => {
                 let seconds: f64 = value.trim().replace(',', ".").parse().map_err(|_| "Isi jeda dengan angka detik.")?;
@@ -517,6 +519,12 @@ fn is_page(front: &str, packages: &[&str], page: &str) -> bool {
 
 fn names(node: &Node) -> impl Iterator<Item = &str> {
     [node.text.as_str(), node.desc.as_str()].into_iter().filter(|t| !t.is_empty())
+}
+
+/// Isi Gulir, misalnya "bawah 15": apakah ke atas, dan jaraknya dalam persen tinggi layar. Tanpa angka berarti 40.
+fn scroll(value: &str) -> (bool, i32) {
+    let words = words(value);
+    (words.iter().any(|w| w == "atas"), words.iter().find_map(|w| w.parse().ok()).unwrap_or(40).clamp(5, 60))
 }
 
 fn point(text: &str, w: i32, h: i32) -> Option<(i32, i32)> {
@@ -802,6 +810,13 @@ mod tests {
         assert_eq!(brief(&task.steps), brief(&tiktok()));
         task.renew();
         assert_eq!(task.steps.len(), tiktok().len());
+    }
+
+    #[test]
+    fn scroll_has_direction_and_distance() {
+        for (value, want) in [("bawah 15", (false, 15)), ("Atas 30", (true, 30)), ("bawah", (false, 40)), ("", (false, 40)), ("bawah 1", (false, 5)), ("atas 100", (true, 60))] {
+            assert_eq!(scroll(value), want, "{value}");
+        }
     }
 
     #[test]

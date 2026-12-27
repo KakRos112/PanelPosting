@@ -29,7 +29,7 @@ const PHONE_ACTIONS = {
   product: ['Pilih produk yang cocok', true, 'Nama produk yang dicari'],
   wait: ['Tunggu muncul', true, ''],
   key: ['Tekan tombol', false, 'Enter, Tutup keyboard, Kembali, Beranda'],
-  scroll: ['Gulir', false, 'Bawah atau Atas'],
+  scroll: ['Gulir', false, ''],
   delay: ['Jeda', false, 'Detik'],
   if: ['Bila muncul, jalankan bagian ini', true, ''],
   endif: ['Akhir bagian', false, ''],
@@ -67,7 +67,7 @@ const PHONE_ABOUT = {
   type: 'Mengganti isi kolom dengan teks. Bisa memakai variabel seperti {{caption}}. Tanpa sasaran, teks masuk ke kolom yang sedang aktif.',
   product: 'Membuka produk di hasil pencarian satu per satu sampai namanya cocok, lalu berhenti di halaman namanya.',
   key: 'Enter, Tutup keyboard, Kembali, atau Beranda.',
-  scroll: 'Menggeser layar HP sekali, ke Bawah atau ke Atas.',
+  scroll: 'Menggeser layar HP sekali, ke bawah atau ke atas, sejauh yang kamu tentukan.',
   delay: 'Diam selama beberapa detik, berapa pun cepatnya HP. Kalau yang ditunggu punya teks atau tombol, Tunggu muncul lebih pasti.',
   if: 'Langkah di bawahnya sampai Akhir bagian hanya dijalankan bila sasarannya muncul. Cocok untuk popup yang kadang ada. Publikasikan tidak boleh di dalamnya.',
   endif: 'Penutup untuk Bila muncul. Langkah setelah ini selalu dijalankan.',
@@ -1480,6 +1480,26 @@ $('postFilter').append(...Object.entries(FILTERS).map(([key, [name, color, , inf
   return chip;
 }));
 
+/** Saringan hari, hanya di Semua dan Menunggu. `null` berarti semua hari, selain itu jarak harinya dari hari ini. */
+const DAYS = [
+  [null, 'Semua hari', 'Tanpa menyaring hari.'],
+  [0, 'Hari ini', 'Yang dijadwalkan hari ini. Di Semua, termasuk yang sudah diposting hari ini.'],
+  [1, 'Besok', 'Yang dijadwalkan besok.'],
+];
+let day = null;
+/** Yang masih antre lewat jamnya dihitung hari ini, karena akan diposting begitu gilirannya tiba. */
+function onDay(post, far) {
+  if (far === null) return true;
+  const date = new Date();
+  date.setDate(date.getDate() + far);
+  const time = ACTIVE.includes(post.status) ? Math.max(post.time, Date.now()) : post.done || post.time;
+  return new Date(time).toDateString() === date.toDateString();
+}
+$('postDay').append(...DAYS.map(([far, name, info]) => hint(el('button', { type: 'button', className: 'blue', onclick: () => {
+  day = far;
+  showPosts();
+} }, name, el('b')), name, info)));
+
 /** Info singkat semua posting di kanan tab, bergantian satu per satu. Yang jumlahnya nol tidak ikut. */
 let briefKey = '';
 function briefs() {
@@ -1530,7 +1550,17 @@ function showPosts() {
     chip.classList.toggle('some', count > 0);
     chip.setAttribute('aria-pressed', chip.dataset.filter === filter);
   }
-  const list = shown.filter(FILTERS[filter][2]).sort((a, b) => {
+  const some = shown.filter(FILTERS[filter][2]);
+  const daily = ['all', 'next'].includes(filter);
+  $('postDay').hidden = !daily;
+  DAYS.forEach(([far], at) => {
+    const chip = $('postDay').children[at];
+    const count = some.filter((p) => onDay(p, far)).length;
+    chip.lastElementChild.textContent = count;
+    chip.classList.toggle('some', count > 0);
+    chip.setAttribute('aria-pressed', far === day);
+  });
+  const list = some.filter((p) => !daily || onDay(p, day)).sort((a, b) => {
     const [x, y] = [now.includes(a.status), now.includes(b.status)];
     return x !== y ? y - x : x ? a.time - b.time : b.done - a.done || b.time - a.time;
   });
@@ -2120,6 +2150,24 @@ function drawEditor() {
       parts.push(el('p', { className: 'hint', textContent: 'Variabel: {{fanspage}} {{video}} {{caption}} {{link}} {{hashtag}} {{teks_tombol}}' }));
     }
   }
+  if (step.action === 'scroll') {
+    // Disimpan sebagai "bawah 15". Langkah lama tanpa angka berarti 40.
+    let up = /atas/i.test(step.value);
+    let far = Math.min(60, Math.max(5, Number(step.value.match(/\d+/)?.[0] ?? 40)));
+    const store = () => save('value', `${up ? 'atas' : 'bawah'} ${far}`);
+    parts.push(el('div', { className: 'pair' },
+      el('label', {}, 'Arah', el('select', { onchange: (e) => {
+        up = e.target.value === 'atas';
+        store();
+      } }, el('option', { value: 'bawah', textContent: 'Ke bawah', selected: !up }), el('option', { value: 'atas', textContent: 'Ke atas', selected: up }))),
+      el('label', {}, 'Seberapa jauh (% tinggi layar)', el('input', { type: 'number', min: 5, max: 60, step: 5, value: far, oninput: (e) => {
+        const next = Math.round(Number(e.target.value));
+        if (next < 5 || next > 60) return;
+        far = next;
+        store();
+      }, onblur: (e) => (e.target.value = far) }))),
+    el('p', { className: 'hint', textContent: '5 sampai 60. Misalnya 10 untuk sedikit, 50 untuk setengah layar.' }));
+  }
   if (step.action === 'window') {
     parts.push(choice('Jendela', 'value', { Sembunyikan: 'Sembunyikan', Tampilkan: 'Tampilkan' }),
       el('p', { className: 'hint', textContent: 'Berlaku untuk tugas ini saja, dan didahulukan dari tombol Chrome ditampilkan/disembunyikan di atas. Di langkah 1, jendelanya langsung tersembunyi sejak Chrome dibuka.' }));
@@ -2556,5 +2604,13 @@ if (attached) {
   if (!job.running) await finish(job);
 }
 setInterval(refresh, 4000);
+// Lewat tengah malam, saringan Hari ini dan Besok ikut berganti.
+let date = new Date().toDateString();
+setInterval(() => {
+  const now = new Date().toDateString();
+  if (now === date) return;
+  date = now;
+  showPosts();
+}, 4000);
 await loadVideos();
 sync();
