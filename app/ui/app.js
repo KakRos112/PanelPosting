@@ -44,25 +44,46 @@ const PHONE_BY = { text: 'Teks persis', contains: 'Mengandung teks', id: 'ID ele
 const PLATFORM = { '': ['Facebook Reels', 'facebook-logo'], tiktok: ['TikTok di HP', 'tiktok-logo', 'TikTok'], shopee: ['Shopee Video di HP', 'shopee', 'Shopee'] };
 const FIELDS = ['caption', 'link', 'hashtag', 'keyword'];
 const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question', product: 'shopping-bag', close: 'x-square', home: 'house', window: 'monitor' };
+/** Penjelasan tiap aksi, tampil di pilihan Aksi dan di ikon langkah. Yang berbeda di HP ada di PHONE_ABOUT. */
 const ABOUT = {
   open: 'Membuka alamat di Chrome.',
-  click: 'Menekan tombol atau elemen di layar.',
-  type: 'Mengganti isi kolom dengan teks.',
+  click: 'Menekan tombol atau elemen di halaman, setelah ditunggu sampai muncul. Tidak bisa menekan tombol Post atau Publish; untuk itu pakai Publikasikan.',
+  type: 'Mengganti isi kolom dengan teks. Bisa memakai variabel seperti {{caption}}.',
   upload: 'Memilih file video untuk diunggah.',
-  wait: 'Menunggu sampai elemennya muncul.',
-  key: 'Menekan tombol keyboard.',
-  delay: 'Diam selama beberapa detik.',
-  publish: 'Menekan tombol Publish. Hanya jalan lewat Posting sekarang atau Jadwalkan.',
-  halt: 'Berhenti supaya sisanya kamu kerjakan sendiri. Bila punya sasaran, hanya berhenti saat sasarannya muncul.',
-  send: 'Menyalin video ke HP. Salinan yang sudah lebih dari 3 hari dihapus dari HP.',
+  wait: 'Menunggu sampai elemennya muncul, tanpa menekannya. Bila batas waktunya habis, tugas gagal di sini.',
+  key: 'Menekan satu tombol keyboard, misalnya Enter atau Escape.',
+  delay: 'Diam selama beberapa detik, berapa pun cepatnya halaman. Kalau yang ditunggu punya teks atau tombol, Tunggu muncul lebih pasti.',
+  publish: 'Menekan tombol Post, lalu memastikan postingnya berhasil. Wajib ada satu di tugas yang dijadwalkan. Lewat Jalankan atau Coba, panel berhenti di sini tanpa menekannya.',
+  halt: 'Berhenti supaya sisanya kamu kerjakan sendiri. Tugas yang berhenti sebelum Publikasikan tidak bisa dijadwalkan.',
+  close: 'Menutup Chrome. Login tetap tersimpan.',
+  window: 'Menyembunyikan atau menampilkan jendela Chrome untuk tugas ini saja. Taruh di langkah 1 supaya jendelanya tidak sempat muncul.',
+  note: 'Judul untuk mengelompokkan langkah di daftar. Tidak menjalankan apa pun.',
+};
+const PHONE_ABOUT = {
+  send: 'Menyalin video ke HP supaya muncul di galeri. Salinan yang sudah lebih dari 3 hari dihapus dari HP.',
   share: 'Menyerahkan video itu langsung ke TikTok, tanpa memilih di galeri. Shopee tidak menyediakan jalur ini.',
   app: 'Membuka aplikasi tujuan, TikTok atau Shopee.',
-  scroll: 'Menggeser layar HP.',
+  click: 'Mengetuk tombol atau elemen di layar, setelah ditunggu sampai muncul. Tidak bisa menekan tombol Posting; untuk itu pakai Publikasikan.',
+  type: 'Mengganti isi kolom dengan teks. Bisa memakai variabel seperti {{caption}}. Tanpa sasaran, teks masuk ke kolom yang sedang aktif.',
   product: 'Membuka produk di hasil pencarian satu per satu sampai namanya cocok, lalu berhenti di halaman namanya.',
-  close: 'Menutup browser atau aplikasi HP. Login tetap tersimpan.',
-  window: 'Menyembunyikan atau menampilkan jendela Chrome untuk tugas ini saja. Taruh di langkah 1 supaya jendelanya tidak sempat muncul.',
+  key: 'Enter, Tutup keyboard, Kembali, atau Beranda.',
+  scroll: 'Menggeser layar HP sekali, ke Bawah atau ke Atas.',
+  delay: 'Diam selama beberapa detik, berapa pun cepatnya HP. Kalau yang ditunggu punya teks atau tombol, Tunggu muncul lebih pasti.',
+  if: 'Langkah di bawahnya sampai Akhir bagian hanya dijalankan bila sasarannya muncul. Cocok untuk popup yang kadang ada. Publikasikan tidak boleh di dalamnya.',
+  endif: 'Penutup untuk Bila muncul. Langkah setelah ini selalu dijalankan.',
+  publish: 'Mengetuk tombol Posting, lalu memastikan postingnya berhasil. Wajib ada satu di tugas yang dijadwalkan. Lewat Jalankan atau Coba, panel berhenti di sini tanpa mengetuknya.',
+  close: 'Menutup aplikasi sepenuhnya. Unggahan yang belum selesai ikut terputus, jadi beri Jeda dulu.',
   home: 'Kembali ke layar beranda HP. Aplikasinya tetap berjalan di belakang.',
-  if: 'Langkah di bawahnya sampai Akhir bagian hanya dijalankan bila sasarannya muncul.',
+  halt: 'Berhenti supaya sisanya kamu kerjakan sendiri. Bila punya sasaran, hanya berhenti saat sasarannya muncul.',
+};
+const about = (action) => (onPhone() && PHONE_ABOUT[action]) || ABOUT[action] || '';
+const BY_ABOUT = {
+  text: 'Seluruh teks elemennya harus sama dengan Sasaran.',
+  contains: 'Cukup sebagian teks elemennya yang sama. Berguna bila teksnya panjang atau berubah-ubah.',
+  id: 'Nama tetap elemen di dalam aplikasi, misalnya btn_post. Cocok untuk ikon tanpa teks. Bisa berubah saat aplikasinya diperbarui.',
+  point: 'Mengetuk titik tertentu, ditulis persen lebar lalu persen tinggi, misalnya 50, 90. Tidak memeriksa apa yang ada di titik itu, dan tidak bisa untuk Publikasikan.',
+  xpath: 'Alamat elemen di dalam halaman. Terisi sendiri lewat tombol Pilih di Chrome.',
+  css: 'Pemilih CSS, untuk yang terbiasa dengan kode halaman.',
 };
 const MARK = { run: 'circle-notch', ok: 'check-circle', skip: 'skip-forward', fail: 'x-circle', halt: 'hand-palm', stop: 'pause-circle', need: 'crosshair' };
 const RESULT = { need: 'Sasaran belum dipilih', run: 'Berjalan', ok: 'Berhasil', skip: 'Dilewati', fail: 'Gagal', halt: 'Berhenti', stop: 'Dihentikan' };
@@ -175,7 +196,8 @@ function showTip(target) {
   $('tip').hidden = true;
   if (!node) return;
   tipTimer = setTimeout(() => {
-    if (!node.isConnected || !$('menu').hidden) return;
+    const list = node.closest('#menu');
+    if (!node.isConnected || (list ? list.hidden : !$('menu').hidden)) return;
     const box = $('tip');
     // Dialog tampil di lapisan paling atas, jadi tooltip harus ikut berada di dalamnya.
     (node.closest('dialog') || document.body).append(box);
@@ -183,6 +205,14 @@ function showTip(target) {
     box.lastElementChild.textContent = node.dataset.tip;
     box.hidden = false;
     const at = node.getBoundingClientRect();
+    // Di dalam menu, penjelasannya di samping supaya pilihan lain tetap terlihat.
+    if (list) {
+      const side = list.getBoundingClientRect();
+      const left = side.left - box.offsetWidth - 6;
+      box.style.left = `${left >= 6 ? left : Math.min(side.right + 6, innerWidth - box.offsetWidth - 6)}px`;
+      box.style.top = `${Math.max(6, Math.min(at.top, innerHeight - box.offsetHeight - 6))}px`;
+      return;
+    }
     const below = at.bottom + 6;
     box.style.left = `${Math.max(6, Math.min(at.left + at.width / 2 - box.offsetWidth / 2, innerWidth - box.offsetWidth - 6))}px`;
     box.style.top = `${below + box.offsetHeight < innerHeight ? below : Math.max(6, at.top - box.offsetHeight - 6)}px`;
@@ -333,10 +363,13 @@ setInterval(() => {
   if (soon || counting) showJobs();
   counting = soon;
 }, 1000);
-async function seeJob() {
-  const { account: owner, task: id } = job;
+/** Pindah ke satu akun beserta tugasnya. Tugas yang sudah dihapus dilewati. */
+async function goTo(owner, id) {
   if (data.current !== owner) await chooseAccount(owner);
-  if (data.task !== id) await changeTask('select_task', { id });
+  if (data.current === owner && data.task !== id && tasksOf().some((t) => t.id === id)) await changeTask('select_task', { id });
+}
+async function seeJob() {
+  await goTo(job.account, job.task);
   if (logOpen()) showLog(false);
   showJobs();
 }
@@ -1333,9 +1366,12 @@ $('postDelete').onclick = (event) => {
   }, false, 'trash'], ['Batal', () => {}, false, 'x-circle']]);
 };
 
-/** Ikon dan nama akun di atas warna platformnya. */
-function ownerTag(owner) {
-  const tag = el('span', { className: 'owner' }, icon(PLATFORM[owner.kind][1]), owner.name);
+/** Ikon dan nama akun di atas warna platformnya. Diklik, panel pindah ke akun dan tugas posting itu. */
+function ownerTag(owner, id) {
+  const tag = hint(el('button', { type: 'button', className: 'owner', onclick: () => {
+    if ($('account').disabled) return notice('Tunggu sampai yang sedang berjalan selesai, lalu pindah akun.', 'fail');
+    goTo(owner.id, id).catch((error) => notice(String(error), 'fail'));
+  } }, icon(PLATFORM[owner.kind][1]), owner.name), `Buka ${PLATFORM[owner.kind][0]}: ${owner.name}`, 'Panel pindah ke akun dan tugas posting ini.');
   tag.dataset.platform = owner.kind || 'facebook';
   return tag;
 }
@@ -1358,7 +1394,7 @@ function postRow(post) {
   const play = hint(el('button', { type: 'button', className: 'film-open', onclick: () => showFilm(post) }, picture, icon('play')), 'Putar video', fileName(post.video));
   const line = el('li', { className: going ? 'running' : '' }, tick, play, el('div', {},
     hint(el('p', {}, el('strong', { textContent: title })), title, detail),
-    el('p', {}, el('span', { className: `badge ${STATUS[post.status][1]}`, textContent: label }), ` ${time} `, owner ? ownerTag(owner) : 'Akun dihapus'),
+    el('p', {}, el('span', { className: `badge ${STATUS[post.status][1]}`, textContent: label }), ` ${time} `, owner ? ownerTag(owner, post.task) : 'Akun dihapus'),
     ...(post.note ? [hint(el('p', { className: 'note', textContent: post.note }), label, post.note)] : [])),
   el('div', { className: 'acts' }, ...postActions(post)));
   // Yang sedang berjalan tidak bisa dihapus, jadi tidak bisa dicentang.
@@ -1557,7 +1593,7 @@ function menu(x, y, items) {
   opener = back;
   box.replaceChildren(...items.map((item) => {
     if (!item) return el('hr');
-    const [text, act, disabled = false, name = 'minus', current = false, platform] = item;
+    const [text, act, disabled = false, name = 'minus', current = false, platform, info] = item;
     const button = el('button', { role: 'menuitem', disabled, ariaCurrent: current ? 'true' : null, onclick: async (event) => {
       event.stopPropagation();
       box.hidden = true;
@@ -1569,9 +1605,11 @@ function menu(x, y, items) {
       }
     } }, icon(name), text);
     if (platform) button.dataset.platform = platform;
+    if (info) hint(button, text, info);
     return button;
   }));
   box.hidden = false;
+  box.scrollTop = 0;
   box.style.left = `${Math.max(4, Math.min(x, innerWidth - box.offsetWidth - 4))}px`;
   box.style.top = `${Math.max(4, Math.min(y, innerHeight - box.offsetHeight - 4))}px`;
   box.querySelector('button:enabled')?.focus();
@@ -1585,6 +1623,10 @@ function menu(x, y, items) {
     } else if (move) {
       event.preventDefault();
       list[(list.indexOf(document.activeElement) + move + list.length) % list.length].focus();
+    } else if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.altKey) {
+      // Huruf melompat ke pilihan berikutnya yang diawali huruf itu.
+      const from = list.indexOf(document.activeElement) + 1;
+      [...list.slice(from), ...list.slice(0, from)].find((b) => b.textContent.toLowerCase().startsWith(event.key.toLowerCase()))?.focus();
     }
   };
 }
@@ -1716,7 +1758,7 @@ function row(step, index) {
   const name = step.label || (acts()[step.action]?.[0] ?? step.action);
   const li = el('li', { className: `${state} ${step.off ? 'off' : ''} ${need ? 'need' : ''} ${note ? 'note' : ''} ${inside(index) ? 'inside' : ''}` },
     el('span', { className: 'dim', textContent: index + 1 }));
-  if (!note) li.append(hint(el('span', { className: 'dim kind', role: 'img' }, icon(KIND[step.action] || 'minus')), acts()[step.action]?.[0] ?? step.action, ABOUT[step.action]));
+  if (!note) li.append(hint(el('span', { className: 'dim kind', role: 'img' }, icon(KIND[step.action] || 'minus')), acts()[step.action]?.[0] ?? step.action, about(step.action)));
   li.append(note ? el('span', { textContent: name }) : hint(el('span', { textContent: name }), name, step.off ? 'Dimatikan, jadi dilewati saat dijalankan.' : step.target || step.value));
   if (!note) {
     const act = (name, title, info) => hint(el('button', { type: 'button', tabIndex: -1, disabled: busy, onclick: () => {
@@ -1923,6 +1965,21 @@ function drawEditor() {
   const choice = (label, key, list) =>
     el('label', {}, label, el('select', { onchange: (e) => save(key, e.target.value, true) },
       ...Object.entries(list).map(([value, name]) => el('option', { value, textContent: name, selected: step[key] === value }))));
+  /** Seperti `choice`, tetapi tiap pilihannya punya penjelasan saat ditunjuk mouse. Pilihan bawaan browser tidak bisa. */
+  const explained = (label, key, list, tell, look) => {
+    const now = list[step[key]] ?? step[key];
+    const node = hint(el('button', { type: 'button', className: 'select', ariaHasPopup: 'menu', onclick: (event) => {
+      event.stopPropagation();
+      const box = node.getBoundingClientRect();
+      menu(box.left, box.bottom + 4, Object.entries(list).map(([value, name]) => [name, () => {
+        if (value !== step[key]) save(key, value, true);
+        $('editor').querySelector(`[data-key=${key}]`)?.focus();
+      }, false, look(value), value === step[key], '', tell(value)]));
+      $('menu').querySelector('[aria-current=true]')?.focus();
+    } }, el('span', { textContent: now }), icon('caret-down')), `${label}: ${now}`, tell(step[key]));
+    node.dataset.key = key;
+    return el('div', { className: 'field' }, label, node);
+  };
   const check = (label, key) =>
     el('label', {}, el('input', { type: 'checkbox', checked: step[key], onchange: (e) => save(key, e.target.checked) }), label);
 
@@ -1945,7 +2002,7 @@ function drawEditor() {
   const least = step.action === 'publish' ? 90 : 0.1;
   if (failed) extra.push(el('p', { className: 'error', textContent: failed }));
   extra.push(hint(el('button', { type: 'button', className: 'only shut', onclick: closeEditor }, icon('x')), 'Tutup isian', 'Perubahan sudah tersimpan sendiri. Escape atau klik area kosong juga menutup.'));
-  parts.push(el('div', { className: 'pair' }, choice('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]]))), input('Nama langkah', 'label')));
+  parts.push(el('div', { className: 'pair' }, explained('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]])), about, (k) => KIND[k]), input('Nama langkah', 'label')));
   if (needs) {
     const pick = hint(el('button', { type: 'button', className: 'only', disabled: busy, onclick: () => pickFor(step) }, icon('crosshair')),
       `Pilih di ${DEVICE()}`, onPhone() ? 'Klik tombol ini, lalu klik elemennya di tab Layar HP. HP tidak ikut terketuk.' : 'Klik tombol ini, lalu klik elemennya di jendela Chrome. Sasarannya terisi sendiri.');
@@ -1961,7 +2018,7 @@ function drawEditor() {
         save('target', target, true);
       } }, ...list.map((c, i) => el('option', { value: i, textContent: `${c.label}: ${c.target}`, selected: c.target === step.target && c.by === step.by })))));
     }
-    parts.push(el('div', { className: 'pair' }, choice('Cari dengan', 'by', onPhone() ? PHONE_BY : BY), number(step.action === 'publish' ? 'Paling lama menunggu (detik, minimal 90)' : 'Batas menunggu (detik)', 'timeout', least, 1800, (text) => {
+    parts.push(el('div', { className: 'pair' }, explained('Cari dengan', 'by', onPhone() ? PHONE_BY : BY, (k) => BY_ABOUT[k] ?? '', () => 'crosshair'), number(step.action === 'publish' ? 'Paling lama menunggu (detik, minimal 90)' : 'Batas menunggu (detik)', 'timeout', least, 1800, (text) => {
       const value = Number(text.trim().replace(',', '.'));
       if (value > 0) save('timeout', Math.min(1800, Math.max(least, value)));
     })), el('p', { className: 'hint', textContent: step.action === 'publish' ? 'Begitu postingnya terbukti berhasil, panel langsung lanjut tanpa menunggu habis. Kalau waktunya habis, statusnya Perlu dicek.' : NUDGE }));

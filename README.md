@@ -52,7 +52,7 @@ dipindah ke luar layar dan dilepas dari taskbar, jadi halamannya tetap ada dan b
    berlanjut ke hari sesudahnya. Template bisa diubah, dibuat sendiri, atau dihapus dari dialog itu.
    Langkah di bawah **Publikasikan** dijalankan hanya bila videonya terposting: **Tutup browser** di Chrome, **Tutup aplikasi** atau **Ke beranda HP** di HP,
    dan **Jeda** di antaranya. Bila langkah penutup gagal, posting tetap berstatus Terposting. **Tutup aplikasi** memutus unggahan yang belum selesai, jadi beri Jeda dulu.
-3. Caption, link, hashtag, dan teks tombol dikunci saat itu. Hasilnya ada di tab **Posting**. Klik gambar kecilnya untuk memutar videonya. Di sana beberapa posting bisa dicentang atau diseret sekaligus, lalu dihapus.
+3. Caption, link, hashtag, dan teks tombol dikunci saat itu. Hasilnya ada di tab **Posting**. Klik gambar kecilnya untuk memutar videonya, atau nama akunnya untuk pindah ke akun dan tugas posting itu. Di sana beberapa posting bisa dicentang atau diseret sekaligus, lalu dihapus.
 
 - **Terposting**: Publish ditekan dan jendela pembuat Reel tertutup, atau teks tanda berhasil di langkahnya muncul.
 - **Gagal**: berhenti sebelum Publish ditekan, jadi aman dicoba lagi.

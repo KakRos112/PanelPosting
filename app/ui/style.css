@@ -194,6 +194,10 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 #editor .shut { float: right; padding: 4px 6px; margin: 0 0 4px 8px; }
 #editor .shut .icon { width: 13px; height: 13px; }
 #editor fieldset { clear: both; }
+.field { margin-bottom: 10px; color: var(--dim); font-size: 13px; }
+.field .select { display: flex; width: 100%; margin-top: 4px; font-size: 14px; }
+.select span { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; }
+.select .icon { width: 11px; height: 11px; }
 .pair .hint { grid-column: 1 / -1; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .target { display: flex; gap: 8px; margin-top: 4px; }
@@ -201,7 +205,7 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 .checks { display: flex; gap: 16px; }
 .checks input { margin: 0 6px 0 0; vertical-align: -2px; }
 
-menu { display: grid; position: fixed; z-index: 5; margin: 0; padding: 4px; width: max-content; min-width: 190px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0005; }
+menu { display: grid; position: fixed; z-index: 5; max-height: calc(100vh - 8px); overflow: auto; margin: 0; padding: 4px; width: max-content; min-width: 190px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0005; }
 menu button { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; border: 0; background: none; }
 menu button:hover:not(:disabled), menu button:focus { background: color-mix(in srgb, var(--blue) 18%, var(--card)); }
 menu button[data-platform], menu button[data-platform]:hover, menu button[data-platform]:focus { background: var(--brand); color: #fff; }
@@ -312,6 +316,8 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--blue); outline-off
 #posts p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #posts .owner { display: inline-block; margin-left: 4px; padding: 0 8px 0 6px; border: 1px solid light-dark(var(--brand), color-mix(in srgb, var(--brand) 70%, #fff)); border-radius: 5px; background: var(--brand); color: #fff; font-weight: 600; line-height: 18px; }
 #posts .owner .icon { margin-right: 5px; }
+#posts .owner:hover { border-color: light-dark(#000, #fff); }
+#posts .owner:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
 #posts .note { color: var(--dim); }
 #posts .badge { font-weight: 600; }
 #posts .acts { display: flex; gap: 4px; }
