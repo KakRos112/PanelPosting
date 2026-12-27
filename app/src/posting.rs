@@ -44,6 +44,19 @@ pub struct Posting {
     pub done: u64,
     pub note: String,
     pub shot: String,
+    /// Diminta mulai saat itu juga, bukan dari jadwal. Hasilnya tidak masuk ringkasan.
+    pub manual: bool,
+    /// Hasilnya belum masuk ringkasan
+    pub tell: bool,
+}
+
+/// Hasil satu rombongan jadwal. Statusnya dibaca dari postingnya, supaya ikut berubah saat dicoba lagi atau ditandai.
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(default)]
+pub struct Report {
+    /// Waktu selesai, sekaligus tanda pengenalnya
+    pub time: u64,
+    pub ids: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
@@ -182,7 +195,7 @@ pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
                 used.push(button.clone());
             }
             let (content, title) = (data.content(video), data.title(video));
-            data.postings.push(Posting { id: id(), account: account.id.clone(), task: target.task.clone(), video: video.clone(), content, title, button, time, ..Default::default() });
+            data.postings.push(Posting { id: id(), account: account.id.clone(), task: target.task.clone(), video: video.clone(), content, title, button, time, manual: time <= now, ..Default::default() });
         }
         if !fixed && data.postings.len() > start {
             let span = (high.saturating_sub(low) as u64 * MINUTE) as usize;
@@ -215,7 +228,7 @@ pub fn act(data: &mut Data, id: &str, action: &str, time: Option<u64>, now: u64)
         }
         ("time", Waiting | Missed | Failed) => {
             let time = time.filter(|t| t + MINUTE >= now).ok_or("Jam itu sudah lewat.")?;
-            *item = Posting { status: Waiting, time, done: 0, note: String::new(), shot: String::new(), ..item.clone() };
+            *item = Posting { status: Waiting, time, done: 0, note: String::new(), shot: String::new(), manual: time <= now, tell: false, ..item.clone() };
         }
         ("posted", Check) => (item.status, item.note) = (Posted, "Ditandai berhasil olehmu.".into()),
         ("failed", Check) => (item.status, item.note) = (Failed, "Ditandai gagal olehmu.".into()),
@@ -256,7 +269,7 @@ pub fn recover(data: &mut Data, now: u64) -> bool {
 pub fn miss(data: &mut Data, now: u64) -> bool {
     let mut any = false;
     for item in data.postings.iter_mut().filter(|p| p.status == Waiting && p.time + LATE < now) {
-        (item.status, item.note, any) = (Missed, "Panel atau PC mati saat jamnya tiba.".into(), true);
+        (item.status, item.note, item.tell, any) = (Missed, "Panel atau PC mati saat jamnya tiba.".into(), !item.manual, true);
     }
     any
 }
@@ -268,6 +281,28 @@ pub fn soon(data: &Data, now: u64, ahead: u64) -> Option<u64> {
 
 pub fn due(data: &Data, now: u64) -> Option<&Posting> {
     data.postings.iter().filter(|p| p.status == Waiting && p.time <= now).min_by_key(|p| p.time)
+}
+
+/// Ada hasil jadwal yang belum diringkas, dan tidak ada posting lain yang berjalan atau mulai dalam semenit.
+pub fn settled(data: &Data, now: u64) -> bool {
+    let near = |p: &Posting| matches!(p.status, Running | Publishing) || (p.status == Waiting && p.time <= now + MINUTE);
+    data.postings.iter().any(|p| p.tell) && !data.postings.iter().any(near)
+}
+
+/// Ringkas hasil yang belum diringkas. Ringkasan lama tetap disimpan hanya bila masih ada yang bermasalah.
+pub fn report(data: &mut Data, now: u64) -> Report {
+    let mut ids = Vec::new();
+    for item in data.postings.iter_mut().filter(|p| p.tell) {
+        item.tell = false;
+        ids.push(item.id.clone());
+    }
+    let report = Report { time: now, ids };
+    let postings = &data.postings;
+    data.reports.retain(|r| postings.iter().any(|p| r.ids.contains(&p.id) && matches!(p.status, Failed | Check | Missed)));
+    data.reports.push(report.clone());
+    let extra = data.reports.len().saturating_sub(3);
+    data.reports.drain(..extra);
+    report
 }
 
 #[cfg(test)]
@@ -368,6 +403,42 @@ mod tests {
         assert_eq!(d.postings.iter().map(|p| p.status).collect::<Vec<_>>(), [Waiting, Check, Posted, Running, Waiting, Failed]);
         assert_eq!((d.postings[0].time, d.postings[0].note.as_str(), due(&d, NOW).unwrap().id.as_str()), (NOW, "", "a"));
         assert!(retry(&mut d, &["b", "c"].map(String::from), NOW).is_err());
+    }
+
+    #[test]
+    fn a_batch_is_reported_once_when_all_of_it_ended() {
+        let mut d = Data::default();
+        let item = |id: &str, status, time, tell| Posting { id: id.into(), status, time, tell, ..Default::default() };
+        d.postings = vec![item("a", Posted, NOW, true), item("b", Running, NOW, true), item("c", Waiting, NOW, false), item("d", Waiting, NOW + 3 * MINUTE, false)];
+        assert!(!settled(&d, NOW));
+        (d.postings[1].status, d.postings[1].tell) = (Failed, true);
+        assert!(!settled(&d, NOW), "masih ada yang menunggu giliran");
+        (d.postings[2].status, d.postings[2].tell) = (Check, true);
+        assert!(settled(&d, NOW), "jadwal yang masih lama tidak ditunggu");
+        assert_eq!(report(&mut d, NOW).ids, ["a", "b", "c"]);
+        assert!(!settled(&d, NOW));
+
+        // Ringkasan bermasalah bertahan; yang sudah beres hilang saat ada yang baru.
+        (d.postings[3].status, d.postings[3].tell) = (Posted, true);
+        report(&mut d, NOW + 1);
+        assert_eq!(d.reports.len(), 2);
+        (d.postings[1].status, d.postings[2].status, d.postings[3].tell) = (Posted, Posted, true);
+        report(&mut d, NOW + 2);
+        assert_eq!(d.reports.iter().map(|r| r.time).collect::<Vec<_>>(), [NOW + 2]);
+    }
+
+    #[test]
+    fn only_scheduled_postings_are_reported() {
+        let video = video();
+        let mut d = data(&video);
+        add(&mut d, New { time: None, ..new(&[&video], false) }, NOW).unwrap();
+        add(&mut d, New { time: Some(NOW + MINUTE), ..new(&[&video], true) }, NOW).unwrap();
+        assert_eq!(d.postings.iter().map(|p| p.manual).collect::<Vec<_>>(), [true, false]);
+        miss(&mut d, NOW + 60 * MINUTE);
+        assert_eq!(d.postings.iter().map(|p| p.tell).collect::<Vec<_>>(), [false, true]);
+        let id = d.postings[1].id.clone();
+        act(&mut d, &id, "time", Some(NOW), NOW).unwrap();
+        assert!(d.postings[1].manual && !d.postings[1].tell);
     }
 
     #[test]

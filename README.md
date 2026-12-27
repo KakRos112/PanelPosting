@@ -61,6 +61,8 @@ dipindah ke luar layar dan dilepas dari taskbar, jadi halamannya tetap ada dan b
 
 Jadwal hanya berjalan selama panel terbuka atau di tray dan PC tidak tidur.
 
+Di kanan tab, jumlah posting yang menunggu, terposting, gagal, perlu dicek, dan terlewat serta jam berikutnya tampil bergantian tiap 4 detik. Klik untuk info berikutnya; arahkan mouse untuk menahannya dan melihat semuanya sekaligus.
+
 ## Tray dan mode ringkas
 
 - **Ke tray** menyembunyikan panel ke ikon di dekat jam. Jendelanya ditutup supaya memori WebView2 dilepas; tugas yang sedang
@@ -117,6 +119,9 @@ Tambah akun, pilih **Shopee Video di HP (USB)**, lalu klik **Ambil dari HP**. Ca
 
 - Bilah di atas panel menampilkan tujuan, video, langkah, dan antrean berikutnya di akun atau tab mana pun. Yang gagal tetap tampil sampai ditutup.
 - Kotak kecil di kanan bawah layar muncul sekitar 12 detik sebelum posting terjadwal, juga saat panel di tray.
+- Setelah satu rombongan jadwal selesai, satu notifikasi Windows merangkum berapa yang berhasil, gagal, perlu dicek, dan terlewat beserta akunnya. Klik untuk membuka panel di posting yang bermasalah. Bersuara hanya bila ada masalah.
+- Jadwal yang mulai dalam semenit ikut ditunggu; yang lebih lama mendapat notifikasi sendiri. **Posting sekarang** dan **Jalankan** tidak memunculkan notifikasi.
+- Ringkasan yang sama tetap ada di bilah atas panel sampai ditutup, juga bila **Jangan Ganggu** Windows menahan notifikasinya.
 - Jendela Chrome yang tampak ditutup lapisan gelap yang menahan mouse dan keyboard sampai tugasnya selesai.
 - Langkah **Jendela Chrome** menyembunyikan atau menampilkan jendelanya untuk satu tugas saja. Langkah ini hanya satu per tugas dan selalu di langkah 1, supaya jendelanya tidak sempat muncul.
 
@@ -140,6 +145,7 @@ dikompilasi lalu panelnya terbuka lagi sendiri. Tutup jendela panel dev atau jen
 - `app/src/share.rs` mengekspor dan mengimpor tugas.
 - `app/src/view.rs` mengatur jendela panel, mode ringkas, dan tray.
 - `app/src/cover.rs` menggambar lapisan di atas Chrome dan kotak pemberitahuan.
+- `app/src/notify.rs` mengirim notifikasi Windows dan mendaftarkan alamat kliknya di registry pengguna (`HKCU\Software\Classes`).
 - `app/src/window.rs` menyembunyikan jendela Chrome lewat Win32.
 - Tauri 2 + Rust. Kendali Chrome lewat CDP di `app/src/cdp.rs`, langkah di `app/src/runner.rs`.
 - Ikon tombol: Phosphor Icons 2.1.1 gaya Fill (MIT), disimpan di `app/ui/icons` sehingga jalan tanpa internet.

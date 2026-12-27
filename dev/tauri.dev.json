@@ -1,4 +1,5 @@
 {
+  "identifier": "id.panelposting.dev",
   "bundle": { "icon": ["icons/dev.ico"] },
   "app": {
     "windows": [

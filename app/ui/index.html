@@ -45,10 +45,13 @@
   </section>
 
   <section id="library" aria-label="Konten dan posting">
+    <div class="tabline">
     <div class="tabs" role="tablist">
       <button id="tabContent" role="tab" aria-selected="true" aria-controls="contentPane">Konten</button>
-      <button id="tabPosts" role="tab" aria-selected="false" aria-controls="postsPane">Posting <span id="postCount"></span></button>
+      <button id="tabPosts" role="tab" aria-selected="false" aria-controls="postsPane">Posting</button>
       <button id="tabScreen" class="phone" role="tab" aria-selected="false" aria-controls="screenPane">Layar HP</button>
+    </div>
+    <button id="brief" type="button" hidden></button>
     </div>
     <div id="contentPane" class="pane" role="tabpanel" aria-labelledby="tabContent">
       <div class="bar">

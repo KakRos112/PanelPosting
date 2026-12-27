@@ -88,6 +88,8 @@ pub struct Data {
     /// Jalankan tugas dengan jendela Chrome tersembunyi.
     pub hidden: bool,
     pub postings: Vec<crate::posting::Posting>,
+    /// Ringkasan jadwal yang belum ditutup pengguna, yang terbaru di belakang
+    pub reports: Vec<crate::posting::Report>,
     /// Tujuan terakhir menurut subfolder konten: akun dan tugasnya
     pub targets: BTreeMap<String, Vec<crate::posting::Target>>,
     /// Jeda acak antar posting yang terakhir dipakai, menit

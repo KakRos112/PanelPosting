@@ -323,6 +323,36 @@ function noteEnded(before, after) {
   // Yang sudah diposting ulang, ditandai, atau dihapus tidak perlu ditampilkan lagi.
   ended = ended.filter((p) => after.some((q) => q.id === p.id && q.status === p.status)).slice(-4);
 }
+/** Hasil satu rombongan jadwal menurut status sekarang, yang bermasalah di depan. */
+const SUMMED = { failed: 'Gagal', check: 'Perlu dicek', missed: 'Terlewat', posted: 'Berhasil' };
+const reported = (report) => Object.keys(SUMMED).map((status) => [status, data.postings.filter((p) => p.status === status && report.ids.includes(p.id))]).filter(([, list]) => list.length);
+/** Yang sudah masuk ringkasan tidak perlu tampil sendiri-sendiri lagi. */
+function mergeEnded() {
+  ended = ended.filter((p) => !data.reports.some((r) => r.ids.includes(p.id)));
+}
+async function closeReport(time) {
+  try {
+    data.reports = (await invoke('close_report', { time })).reports;
+    showJobs();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+}
+/** Tab Posting, langsung ke yang paling perlu dilihat. Ringkasan yang sudah ditutup membuka semua posting. */
+async function seeReport(time) {
+  const report = data.reports.find((r) => r.time === time);
+  const [status, list] = (report && reported(report)[0]) ?? ['all', []];
+  if (document.body.classList.contains('compact')) await compact(false);
+  place = null;
+  filter = status;
+  showTab('posts');
+  if (list.length) $('posts').querySelector(`[data-id="${CSS.escape(list[0].id)}"]`)?.scrollIntoView({ block: 'center' });
+}
+/** Notifikasi Windows yang diklik, juga saat jendelanya baru dibuka karena klik itu. */
+async function openWanted() {
+  const time = await invoke('wanted');
+  if (time !== null) await seeReport(time);
+}
 function dropEnded(id) {
   ended = ended.filter((p) => p.id !== id);
   showJobs();
@@ -334,6 +364,7 @@ function showJobs() {
   const rows = [];
   const now = Date.now();
   const button = (name, title, info, act, className = '') => hint(el('button', { type: 'button', className, onclick: act }, icon(name), title), title, info);
+  const drop = (act, info) => hint(el('button', { type: 'button', className: 'only', onclick: act }, icon('x')), 'Tutup', info);
   if (job) {
     const next = upcoming(0, now);
     const here = data.current === job.account && data.task === job.task;
@@ -349,7 +380,17 @@ function showJobs() {
     const [state, name, text] = DONE[post.status];
     rows.push(jobRow(state, name, `${text}: ${goal(post.account, fileName(post.video))}`, [post.status !== 'posted' && post.note],
       ...(post.status === 'posted' ? [] : [button('eye', 'Lihat', 'Buka di tab Posting.', () => seePost(post))]),
-      hint(el('button', { type: 'button', className: 'only', onclick: () => dropEnded(post.id) }, icon('x')), 'Tutup', 'Hapus pemberitahuan ini. Postingnya tetap ada di tab Posting.')));
+      drop(() => dropEnded(post.id), 'Hapus pemberitahuan ini. Postingnya tetap ada di tab Posting.')));
+  }
+  for (const report of [...data.reports].reverse()) {
+    const groups = reported(report);
+    if (!groups.length) continue;
+    const [state, name] = DONE[groups[0][0]];
+    const good = groups.filter(([status]) => status === 'posted');
+    const count = [...good, ...groups.filter(([status]) => status !== 'posted')].map(([status, list]) => `${list.length} ${SUMMED[status].toLowerCase()}`).join(', ');
+    rows.push(jobRow(state, name, `Jadwal selesai ${when(report.time)}: ${count}`, groups.map(([status, list]) => `${SUMMED[status]}: ${short(list)}`),
+      button('eye', 'Lihat', 'Buka di tab Posting.', () => seeReport(report.time)),
+      drop(() => closeReport(report.time), 'Hapus ringkasan ini. Postingnya tetap ada di tab Posting.')));
   }
   // Fokus tidak boleh hilang tiap kali langkahnya berganti.
   const focus = [...$('jobs').querySelectorAll('button')].indexOf(document.activeElement);
@@ -1439,11 +1480,46 @@ $('postFilter').append(...Object.entries(FILTERS).map(([key, [name, color, , inf
   return chip;
 }));
 
+/** Info singkat semua posting di kanan tab, bergantian satu per satu. Yang jumlahnya nol tidak ikut. */
+let briefKey = '';
+function briefs() {
+  const count = (test) => data.postings.filter(test).length;
+  const next = data.postings.filter((p) => p.status === 'waiting' && p.time > Date.now()).sort((a, b) => a.time - b.time)[0];
+  const today = next && new Date(next.time).toDateString() === new Date().toDateString();
+  const list = [
+    ['next', FILTERS.next[1], 'hourglass-medium', count(FILTERS.next[2]), 'menunggu'],
+    ['posted', FILTERS.posted[1], 'check-circle', count(FILTERS.posted[2]), 'terposting'],
+    ['failed', FILTERS.failed[1], 'x-circle', count(FILTERS.failed[2]), 'gagal'],
+    ['check', FILTERS.check[1], 'warning-circle', count(FILTERS.check[2]), 'perlu dicek'],
+    ['missed', FILTERS.missed[1], 'clock-clockwise', count(FILTERS.missed[2]), 'terlewat'],
+  ].filter(([, , , n]) => n).map(([key, color, name, n, word]) => [key, color, name, `${n} ${word}`]);
+  if (next) list.splice(1, 0, ['time', 'blue', 'timer', `Berikutnya ${today ? `jam ${clock(next.time, { hour: '2-digit', minute: '2-digit' })}` : when(next.time)}`]);
+  return list;
+}
+/** Tanpa `step`, info yang sedang tampil hanya diperbarui isinya, supaya tidak meloncat tiap ada perubahan. */
+function showBrief(step = 0) {
+  const list = briefs();
+  $('brief').hidden = !list.length;
+  if (!list.length) return;
+  $('brief').classList.toggle('alone', list.length === 1);
+  hint($('brief'), 'Ringkasan semua posting', `${list.map(([, , , text]) => text).join(' · ')}. Klik untuk info berikutnya.`);
+  const at = list.findIndex(([key]) => key === briefKey);
+  const [key, color, name, text] = list[(Math.max(at, 0) + (at < 0 ? 0 : step)) % list.length];
+  const old = $('brief').firstElementChild;
+  if (old && key === briefKey && !step) {
+    old.lastChild.textContent = text;
+    return;
+  }
+  briefKey = key;
+  $('brief').replaceChildren(el('span', { className: color }, icon(name), text));
+}
+$('brief').onclick = () => showBrief(1);
+$('brief').addEventListener('animationend', () => showBrief(1));
+// Setelah ditahan mouse, lanjut tanpa mengulang animasi munculnya.
+$('brief').addEventListener('pointerenter', () => $('brief').firstElementChild?.style.setProperty('animation-delay', '-0.4s'));
 function showPosts() {
   const now = ACTIVE;
-  const waiting = data.postings.filter((p) => now.includes(p.status)).length;
-  const trouble = data.postings.filter((p) => ['check', 'missed', 'failed'].includes(p.status)).length;
-  $('postCount').textContent = data.postings.length ? `(${[waiting && `${waiting} menunggu`, trouble && `${trouble} perlu dilihat`].filter(Boolean).join(', ') || data.postings.length})` : '';
+  showBrief();
   mark();
   if ($('postsPane').hidden) return;
   showPlaces();
@@ -2317,6 +2393,11 @@ await listen('postings', ({ payload }) => {
   showPosts();
   showJobs();
 });
+await listen('reports', ({ payload }) => {
+  data.reports = payload;
+  mergeEnded();
+  showJobs();
+});
 await listen('done', ({ payload }) => finish(payload));
 $('run').onclick = () => run(0, false);
 $('stop').onclick = askStop;
@@ -2450,6 +2531,7 @@ data = await invoke('load');
     for (const [id, past] of parked.history) history.set(id, past);
     ended = parked.ended ?? [];
     noteEnded(parked.postings ?? [], data.postings);
+    mergeEnded();
     notice(...parked.notice);
     showLog(parked.log);
     parked.picked.forEach((path) => picked.add(path));
@@ -2464,6 +2546,8 @@ data = await invoke('load');
 render();
 showPosts();
 showJobs();
+await listen('wanted', openWanted);
+await openWanted();
 showSample();
 refresh();
 if (attached) {

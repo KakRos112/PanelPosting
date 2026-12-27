@@ -7,6 +7,7 @@ mod cookies;
 mod cover;
 mod log;
 mod mirror;
+mod notify;
 mod phone;
 mod posting;
 mod runner;
@@ -51,6 +52,8 @@ struct App {
     cover: Mutex<Option<Arc<cover::Pane>>>,
     /// Jendelanya sengaja dihancurkan; aplikasi tidak boleh ikut berhenti.
     in_tray: AtomicBool,
+    /// Ringkasan yang diminta lewat klik notifikasi, sampai diambil tampilan
+    wanted: Mutex<Option<u64>>,
 }
 
 /// Tugas terakhir, dicatat supaya jendela yang dibuka lagi dari tray bisa menampilkannya.
@@ -1035,6 +1038,20 @@ fn delete_postings(handle: AppHandle, app: Shared, ids: Vec<String>) -> Result<D
     Ok(data)
 }
 
+#[tauri::command(async)]
+fn close_report(app: Shared, time: u64) -> Result<Data, String> {
+    app.change(|d| {
+        d.reports.retain(|r| r.time != time);
+        Ok(())
+    })
+}
+
+/// Ringkasan yang diminta lewat klik notifikasi. Hanya diberikan sekali.
+#[tauri::command(async)]
+fn wanted(app: Shared) -> Option<u64> {
+    app.wanted.lock().unwrap().take()
+}
+
 /// Kerjakan posting yang jamnya sudah tiba, satu per satu. Jalan terus selama aplikasi hidup, juga di tray.
 fn schedule(handle: AppHandle) {
     let app = handle.state::<App>();
@@ -1065,19 +1082,38 @@ fn schedule(handle: AppHandle) {
             start_posting(&handle, &app, one, item);
             last = log::now();
         }
+        if posting::settled(&app.store.lock().unwrap().data, log::now()) {
+            let mut report = Default::default();
+            let changed = app.change(|d| {
+                report = posting::report(d, log::now());
+                Ok(())
+            });
+            if let Ok(data) = changed {
+                let _ = handle.emit("reports", &data.reports);
+                // Tanpa notifikasi pun, ringkasannya sudah ada di panel.
+                let _ = notify::show(&handle, &data, &report);
+            }
+        }
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// Paling banyak tiga nama, sisanya jumlahnya saja.
+fn crowd(all: impl Iterator<Item = String>) -> String {
+    let mut names: Vec<String> = Vec::new();
+    all.for_each(|name| if !names.contains(&name) { names.push(name) });
+    let more = if names.len() > 3 { format!(" dan {} lainnya", names.len() - 3) } else { String::new() };
+    names.truncate(3);
+    names.join(", ") + &more
 }
 
 /// Pemberitahuan sebelum posting terjadwal mulai, supaya jendela atau HP yang bergerak sendiri tidak mengagetkan.
 fn announce(data: &Data, time: u64, now: u64) {
     let list: Vec<_> = data.postings.iter().filter(|p| p.status == Status::Waiting && p.time == time).collect();
     let owners: Vec<_> = list.iter().filter_map(|p| data.accounts.iter().find(|a| a.id == p.account)).collect();
-    let mut names: Vec<String> = owners.iter().map(|a| format!("{} {}", platform(&a.kind), a.name)).collect();
-    names.dedup();
-    let more = if names.len() > 3 { format!(" dan {} lainnya", names.len() - 3) } else { String::new() };
+    let names = crowd(owners.iter().map(|a| format!("{} {}", platform(&a.kind), a.name)));
     let care = if owners.iter().any(|a| !a.kind.is_empty()) { "Jangan sentuh HP sampai selesai. Klik untuk menutup." } else { "Klik untuk menutup." };
-    let lines = vec!["Posting terjadwal segera mulai".into(), format!("{}{more}", names.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), care.into()];
+    let lines = vec!["Posting terjadwal segera mulai".into(), names, care.into()];
     cover::announce(lines, Duration::from_millis(time - now + 2000));
 }
 
@@ -1103,13 +1139,13 @@ fn start_posting(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, item: P
         Ok(None) => {}
         Ok(Some(work)) => {
             // Bila statusnya tidak bisa disimpan, jangan memposting.
-            if app.posting(handle, &item.id, |p| (p.status, p.note, p.shot) = (Status::Running, String::new(), String::new())).is_ok() {
+            if app.posting(handle, &item.id, |p| (p.status, p.note, p.shot, p.tell) = (Status::Running, String::new(), String::new(), !p.manual)).is_ok() {
                 let _ = execute(handle, app, one, work);
             }
         }
         Err(text) => {
             app.note(handle, Entry { kind: "fail".into(), task: item.task.clone(), text: format!("Posting {}: {text}", item.video), ..Default::default() });
-            let _ = app.posting(handle, &item.id, |p| (p.status, p.note, p.done) = (Status::Failed, text, log::now()));
+            let _ = app.posting(handle, &item.id, |p| (p.status, p.note, p.done, p.tell) = (Status::Failed, text, log::now(), !p.manual));
         }
     }
 }
@@ -1160,14 +1196,22 @@ fn data_dir() -> Result<PathBuf, String> {
 
 fn main() {
     let mut builder = tauri::Builder::default();
-    if std::env::var_os("PANEL_DATA").is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    if tauri::is_dev() || std::env::var_os("PANEL_DATA").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Some(time) = notify::clicked(app, args) {
+                *app.state::<App>().wanted.lock().unwrap() = Some(time);
+                let _ = app.emit("wanted", ());
+            }
             view::show(app);
         }));
     }
     builder
         .on_page_load(|webview, _| view::watch_frame(&webview.window()))
         .setup(|app| {
+            // Notifikasi dev diklik setelah panel dev ditutup. Tanpa Dev.bat, yang terbuka adalah data panel asli.
+            if tauri::is_dev() && std::env::var_os("PANEL_DATA").is_none() && notify::clicked(app.handle(), std::env::args()).is_some() {
+                std::process::exit(0);
+            }
             let dir = data_dir()?;
             let store = Store::open(dir.clone())?;
             // Folder yang sedang tidak ada (misalnya drive dilepas) tidak boleh menghalangi aplikasi terbuka.
@@ -1175,7 +1219,8 @@ fn main() {
             let mut log = Log::open(dir.join("log.jsonl"));
             log.adopt(&store.data.tasks.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>());
             let log = Mutex::new(log);
-            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false) });
+            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())) });
+            notify::register(app.handle());
             view::tray(app)?;
             let handle = app.handle().clone();
             std::thread::spawn(move || schedule(handle));
@@ -1183,7 +1228,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste,
-            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, retry_postings, delete_postings, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
+            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")
