@@ -50,11 +50,21 @@ fn is_away(window: HWND) -> bool {
     unsafe { MonitorFromPoint(middle, MONITOR_DEFAULTTONULL).is_invalid() }
 }
 
-/// Sembunyikan atau tampilkan semua jendela Chrome di port ini.
-pub fn place(port: u16, hidden: bool) -> Result<(), String> {
+/// Jendela Chrome yang benar-benar tampak di layar.
+pub fn shown(process: u32) -> Vec<HWND> {
+    windows_of(process).into_iter().filter(|w| !unsafe { IsIconic(*w).as_bool() } && !is_away(*w)).collect()
+}
+
+/// ID proses Chrome di port ini.
+pub fn process(port: u16) -> Result<u32, String> {
     let info = chrome::browser(port)?.call("SystemInfo.getProcessInfo", json!({}))?;
     let process = info["processInfo"].as_array().into_iter().flatten().find(|p| p["type"] == "browser").and_then(|p| p["id"].as_u64());
-    let process = process.and_then(|id| u32::try_from(id).ok()).ok_or("Proses Chrome tidak dikenal.")?;
+    process.and_then(|id| u32::try_from(id).ok()).ok_or_else(|| "Proses Chrome tidak dikenal.".into())
+}
+
+/// Sembunyikan atau tampilkan semua jendela Chrome di port ini.
+pub fn place(port: u16, hidden: bool) -> Result<(), String> {
+    let process = process(port)?;
     // Jendela bisa muncul sedikit lebih lambat daripada port kontrolnya.
     let end = Instant::now() + Duration::from_secs(5);
     let mut list = windows_of(process);

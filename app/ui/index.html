@@ -20,6 +20,7 @@
   <button id="closeChrome" class="chrome" data-icon="x-circle" aria-label="Tutup Chrome" data-tip="Tutup jendela Chrome akun ini. Login tetap tersimpan.">Tutup Chrome</button>
   <button id="theme" class="only" data-icon="moon"></button>
 </header>
+<div id="jobs" aria-label="Posting yang sedang berjalan"></div>
 <main>
   <section id="detail" aria-labelledby="detailTitle">
     <h1 id="detailTitle">Pilih video di galeri</h1>
@@ -126,7 +127,7 @@
       <button id="lock" class="only toggle" data-icon="lock-key-open" aria-label="Kunci langkah" data-tip=""></button>
       <button id="addStep" class="only" data-icon="plus" aria-label="Tambah langkah" data-tip="Sisipkan langkah baru di bawah langkah yang dipilih."></button>
     </div>
-    <p id="notice" class="notice" role="status">Jalankan dan Coba selalu berhenti sebelum Publish.</p>
+    <div id="notice" class="notice"><span role="status"></span><button id="noticeClose" class="only" data-icon="x" aria-label="Tutup pesan" data-tip="Hapus pesan ini."></button></div>
     <div class="steps-head" aria-hidden="true"><span>No</span><span>Aksi</span><span>Langkah</span><span></span><span></span></div>
     <ol id="steps" role="listbox" aria-label="Langkah" tabindex="0"></ol>
     <div id="editor"></div>

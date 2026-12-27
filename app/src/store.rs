@@ -56,7 +56,7 @@ pub struct Task {
 pub struct Step {
     pub id: String,
     pub label: String,
-    /// Chrome dan HP: click, type, wait, key, delay, publish, halt, note. Chrome saja: open, upload.
+    /// Chrome dan HP: click, type, wait, key, delay, publish, halt, note. Chrome saja: open, upload, window.
     /// HP saja: send, share, app, scroll, if, endif.
     pub action: String,
     /// Chrome: xpath, css, text, contains. HP: text, contains, id, point.
@@ -192,6 +192,18 @@ pub fn sections(steps: &[Step]) -> Result<BTreeMap<usize, usize>, String> {
         Some(from) => Err(format!("Langkah {} belum punya \"Akhir bagian\".", from + 1)),
         None => Ok(ends),
     }
+}
+
+/// Isi langkah "Jendela Chrome" yang menampilkan jendelanya. Selain ini berarti menyembunyikan.
+pub const SHOW: &str = "Tampilkan";
+
+/// Keadaan jendela Chrome saat tugas dimulai dari langkah `from`: menurut langkah "Jendela Chrome" terakhir sebelumnya,
+/// atau yang tepat di awal, supaya jendelanya tidak sempat tampil. Tanpa langkah itu mengikuti pilihan umum.
+pub fn starts_hidden(steps: &[Step], from: usize, usual: bool) -> bool {
+    let used = |s: &&Step| !s.off && s.action != "note";
+    let first = steps.iter().skip(from).find(used).filter(|s| s.action == "window");
+    let before = steps.iter().take(from).rev().find(|s| !s.off && s.action == "window");
+    first.or(before).map_or(usual, |s| s.value != SHOW)
 }
 
 /// Langkah bawaan untuk satu jenis tujuan.
@@ -398,5 +410,16 @@ mod tests {
         data.set_content("D:\\V.mp4".into(), text("rupa baru"));
         assert!(data.contents.is_empty());
         assert_eq!(data.content("d:\\v.mp4").caption, "rupa baru");
+    }
+
+    #[test]
+    fn chrome_window_follows_the_task_step() {
+        let step = |action: &str, value: &str| Step { action: action.into(), value: value.into(), ..Default::default() };
+        let list = [step("note", ""), step("window", "Sembunyikan"), step("open", ""), step("window", SHOW), step("click", "")];
+        assert!(starts_hidden(&list, 0, false));
+        assert!(starts_hidden(&list, 2, false));
+        assert!(!starts_hidden(&list, 4, true));
+        assert!(!starts_hidden(&list[2..], 0, false) && starts_hidden(&list[2..], 0, true), "yang di tengah belum berlaku di awal");
+        assert!(!starts_hidden(&[Step { off: true, ..step("window", "") }], 0, false));
     }
 }

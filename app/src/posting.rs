@@ -261,6 +261,11 @@ pub fn miss(data: &mut Data, now: u64) -> bool {
     any
 }
 
+/// Jam posting berikutnya, bila tinggal paling lama `ahead` milidetik lagi.
+pub fn soon(data: &Data, now: u64, ahead: u64) -> Option<u64> {
+    data.postings.iter().filter(|p| p.status == Waiting && p.time > now && p.time <= now + ahead).map(|p| p.time).min()
+}
+
 pub fn due(data: &Data, now: u64) -> Option<&Posting> {
     data.postings.iter().filter(|p| p.status == Waiting && p.time <= now).min_by_key(|p| p.time)
 }
@@ -363,6 +368,15 @@ mod tests {
         assert_eq!(d.postings.iter().map(|p| p.status).collect::<Vec<_>>(), [Waiting, Check, Posted, Running, Waiting, Failed]);
         assert_eq!((d.postings[0].time, d.postings[0].note.as_str(), due(&d, NOW).unwrap().id.as_str()), (NOW, "", "a"));
         assert!(retry(&mut d, &["b", "c"].map(String::from), NOW).is_err());
+    }
+
+    #[test]
+    fn only_the_near_schedule_is_announced() {
+        let item = |status, time| Posting { status, time, ..Default::default() };
+        let mut d = data(&video());
+        d.postings = vec![item(Waiting, NOW), item(Failed, NOW + 2000), item(Waiting, NOW + 60_000), item(Waiting, NOW + 9000)];
+        assert_eq!(soon(&d, NOW, 12_000), Some(NOW + 9000));
+        assert_eq!(soon(&d, NOW + 9000, 12_000), None);
     }
 
     #[test]

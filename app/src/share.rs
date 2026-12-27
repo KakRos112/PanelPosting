@@ -11,7 +11,7 @@ use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPA
 
 const FORMAT: &str = "panel-posting-tugas";
 const VERSION: u32 = 1;
-const CHROME: &[&str] = &["open", "click", "type", "upload", "wait", "key", "delay", "publish", "halt", "note", "close"];
+const CHROME: &[&str] = &["open", "click", "type", "upload", "wait", "key", "delay", "publish", "halt", "note", "close", "window"];
 const PHONE: &[&str] = &["send", "share", "app", "product", "close", "home", "scroll", "if", "endif", "click", "type", "wait", "key", "delay", "publish", "halt", "note"];
 
 #[derive(Serialize, Deserialize)]

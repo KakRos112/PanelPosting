@@ -20,10 +20,10 @@ pub struct App {
     invite: &'static str,
     /// Tanda bawaan bahwa posting sudah selesai
     sign: &'static str,
-    /// Halaman yang terbuka setelah posting, bila isinya tidak selalu terbaca: nama activity, dan lama menunggu di sana sampai unggahannya beres (detik)
+    /// Halaman yang terbuka setelah posting. Berandanya memutar video, sehingga isinya sering tidak terbaca: nama activity, dan lama menunggu di sana sampai unggahannya beres (detik)
     home: Option<(&'static str, u64)>,
 }
-const TIKTOK: App = App { kind: "tiktok", name: "TikTok", packages: &["com.ss.android.ugc.trill", "com.zhiliaoapp.musically"], invite: "keranjang kuning", sign: "Profil", home: None };
+const TIKTOK: App = App { kind: "tiktok", name: "TikTok", packages: &["com.ss.android.ugc.trill", "com.zhiliaoapp.musically"], invite: "keranjang kuning", sign: "Profil", home: Some(("aweme.main.MainActivity", 10)) };
 const SHOPEE: App = App { kind: "shopee", name: "Shopee", packages: &["com.shopee.id"], invite: "produk di video ini", sign: "click top right create icon | click post tab", home: Some(("HomeActivity_", 60)) };
 
 pub fn app(kind: &str) -> &'static App {
@@ -429,7 +429,7 @@ impl Phone<'_> {
     /// Nama halaman aplikasi yang sedang tampil sama dengan halaman sesudah posting.
     fn at_home(&self) -> Result<bool, String> {
         let front = self.adb.foreground(self.serial)?;
-        Ok(self.app.home.is_some_and(|(page, _)| front.contains(self.app.packages[0]) && front.contains(page)))
+        Ok(self.app.home.is_some_and(|(page, _)| is_page(&front, self.app.packages, page)))
     }
 
     /// `left`: sebelum Posting ditekan halamannya bukan halaman utama, jadi kembali ke sana berarti postingnya diterima.
@@ -508,6 +508,11 @@ impl Driver for Phone<'_> {
         let front = self.adb.foreground(self.serial).ok()?;
         front.split_whitespace().last().map(|t| format!("Layar HP: {}", t.trim_end_matches('}')))
     }
+}
+
+/// `front` dari `dumpsys`: aplikasinya salah satu dari `packages` dan halamannya `page`.
+fn is_page(front: &str, packages: &[&str], page: &str) -> bool {
+    packages.iter().any(|p| front.contains(&format!("{p}/"))) && front.contains(page)
 }
 
 fn names(node: &Node) -> impl Iterator<Item = &str> {
@@ -821,5 +826,14 @@ mod tests {
         let cut = brief(&"kata😀 ".repeat(60), "#a");
         assert!(width(&cut) <= SHORT && width(&cut) > 130 && cut.ends_with("kata😀\n#a"));
         assert!(width(&brief(&long, &"#panjang ".repeat(40))) <= SHORT);
+    }
+
+    #[test]
+    fn home_page_is_known_without_reading_the_screen() {
+        let (page, _) = TIKTOK.home.unwrap();
+        let front = |name: &str| format!("mCurrentFocus=Window{{1 u0 com.ss.android.ugc.trill/com.ss.android.ugc.aweme.{name}}}");
+        assert!(is_page(&front("main.MainActivity"), TIKTOK.packages, page));
+        assert!(!is_page(&front("adaptation.saa.SAASceneWrapperActivity"), TIKTOK.packages, page), "halaman posting bukan beranda");
+        assert!(!is_page("com.lain/com.ss.android.ugc.aweme.main.MainActivity", TIKTOK.packages, page));
     }
 }

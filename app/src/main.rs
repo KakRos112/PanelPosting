@@ -4,6 +4,7 @@ mod adb;
 mod cdp;
 mod chrome;
 mod cookies;
+mod cover;
 mod log;
 mod mirror;
 mod phone;
@@ -46,6 +47,8 @@ struct App {
     job: Mutex<Job>,
     log: Mutex<Log>,
     view: Mutex<view::View>,
+    /// Lapisan di atas Chrome selama tugas berjalan
+    cover: Mutex<Option<Arc<cover::Pane>>>,
     /// Jendelanya sengaja dihancurkan; aplikasi tidak boleh ikut berhenti.
     in_tray: AtomicBool,
 }
@@ -56,6 +59,8 @@ struct Job {
     running: bool,
     /// ID tugasnya
     task: String,
+    /// ID akunnya
+    account: String,
     /// Nama video bila ini posting dari antrean
     title: String,
     results: BTreeMap<String, Value>,
@@ -691,7 +696,7 @@ fn run(handle: AppHandle, app: Shared, from: usize, only: bool) -> Result<String
 
 fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -> Result<String, String> {
     let title = work.posting.as_ref().map_or(String::new(), |_| work.video_name());
-    let job = Job { running: true, title, task: work.task.id.clone(), ..Default::default() };
+    let job = Job { running: true, title, task: work.task.id.clone(), account: work.account.id.clone(), ..Default::default() };
     *app.job.lock().unwrap() = job.clone();
     let _ = handle.emit("begin", job);
     view::tell(handle, "berjalan");
@@ -719,7 +724,7 @@ fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -
     }
     {
         let mut job = app.job.lock().unwrap();
-        *job = Job { running: false, text, state, results: std::mem::take(&mut job.results), title: std::mem::take(&mut job.title), task: std::mem::take(&mut job.task) };
+        *job = Job { running: false, text, state, results: std::mem::take(&mut job.results), title: std::mem::take(&mut job.title), task: std::mem::take(&mut job.task), account: std::mem::take(&mut job.account) };
     }
     drop(one);
     let _ = handle.emit("done", app.job.lock().unwrap().clone());
@@ -779,11 +784,34 @@ fn run_steps(handle: &AppHandle, app: &App, work: &Work) -> Result<String, Strin
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .into();
 
-    let port = chrome::open(&app.profile(account), if app.data().hidden { &[window::AWAY] } else { &[] })?;
+    let hidden = || store::starts_hidden(&task.steps, *from, app.data().hidden);
+    let port = chrome::open(&app.profile(account), if hidden() { &[window::AWAY] } else { &[] })?;
     // Dibaca ulang: pilihannya bisa berubah selama Chrome sedang dibuka.
-    window::place(port, app.data().hidden)?;
+    window::place(port, hidden())?;
+    let owner = handle.clone();
+    let about = [platform(&account.kind), &account.name, &video].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("  ·  ");
+    // Tanpa lapisan pun tugasnya tetap bisa berjalan.
+    let cover = cover::Cover::over(port, about, move || owner.state::<App>().stop.store(true, Ordering::SeqCst)).ok();
+    let _covered = Covered(app);
+    *app.cover.lock().unwrap() = cover.as_ref().map(|c| c.pane.clone());
     let mut page = chrome::page(port)?;
     walk(handle, app, work, &vars, &mut Runner { cdp: &mut page, stop: &app.stop, allowed: runner::site })
+}
+
+/// Lepaskan catatan lapisannya saat tugas selesai, juga bila berakhir dengan galat.
+struct Covered<'a>(&'a App);
+impl Drop for Covered<'_> {
+    fn drop(&mut self) {
+        *self.0.cover.lock().unwrap() = None;
+    }
+}
+
+fn platform(kind: &str) -> &'static str {
+    match kind {
+        "" => "Facebook Reels",
+        "tiktok" => "TikTok",
+        _ => "Shopee Video",
+    }
 }
 
 /// Jalankan langkahnya satu per satu, di Chrome atau di HP.
@@ -796,9 +824,15 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
     // Sekali terposting, langkah penutup yang gagal atau dihentikan tidak mengubah hasilnya.
     let mut posted = false;
     let sent = |text: &str| Ok(format!("{video} terposting.{text}"));
+    let title = |index: usize, step: &Step| if step.label.trim().is_empty() { format!("Langkah {}", index + 1) } else { step.label.clone() };
     let tell = |id: &str, state: &str, text: &str| {
-        let result = json!({ "id": id, "state": state, "text": text });
+        let at = task.steps.iter().position(|s| s.id == id).unwrap_or(0);
+        let label = title(at, &task.steps[at]);
+        let result = json!({ "id": id, "state": state, "text": text, "at": at + 1, "total": task.steps.len(), "label": label });
         app.job.lock().unwrap().results.insert(id.into(), result.clone());
+        if let (Some(pane), "run") = (&*app.cover.lock().unwrap(), state) {
+            pane.step(format!("Langkah {} dari {}: {label}", at + 1, task.steps.len()));
+        }
         let _ = handle.emit("step", result);
     };
     for (index, step) in task.steps.iter().enumerate().skip(from).take(if only { 1 } else { usize::MAX }) {
@@ -846,6 +880,11 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
                 }
             }
             // Login tetap tersimpan, sama dengan tombol Tutup Chrome.
+            ("window", _) if !phone => (|| {
+                let hide = step.value != store::SHOW;
+                window::place(chrome::running(&app.profile(account)).ok_or("Chrome sudah tertutup.")?, hide)?;
+                Ok(Done::Ok(if hide { "Chrome disembunyikan" } else { "Chrome ditampilkan" }.into()))
+            })(),
             ("close", _) if !phone => chrome::close(&app.profile(account)).map(|_| Done::Ok("Browser ditutup".into())),
             _ => value.clone().and_then(|value| runner.act(ready.as_ref()?, &value)),
         };
@@ -899,9 +938,9 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
                 }
                 tell(&step.id, "fail", &text);
                 if posted {
-                    return sent(&format!(" Langkah penutup \"{}\" gagal.", step.label));
+                    return sent(&format!(" Langkah penutup \"{}\" gagal.", title(index, step)));
                 }
-                return Err(format!("{}: {text}", step.label));
+                return Err(format!("{}: {text}", title(index, step)));
             }
         }
     }
@@ -1000,6 +1039,7 @@ fn delete_postings(handle: AppHandle, app: Shared, ids: Vec<String>) -> Result<D
 fn schedule(handle: AppHandle) {
     let app = handle.state::<App>();
     let mut last = 0;
+    let mut told = 0;
     loop {
         let now = log::now();
         // Lompatan waktu berarti aplikasi baru dibuka atau PC baru bangun.
@@ -1014,6 +1054,12 @@ fn schedule(handle: AppHandle) {
             }
         }
         last = now;
+        // Diberi tahu sekali untuk semua posting di jam yang sama.
+        let soon = posting::soon(&app.store.lock().unwrap().data, now, 12_000);
+        if let Some(time) = soon.filter(|t| *t != told) {
+            told = time;
+            announce(&app.data(), time, now);
+        }
         let next = posting::due(&app.store.lock().unwrap().data, now).cloned();
         if let Some((item, one)) = next.and_then(|item| app.busy().ok().map(|one| (item, one))) {
             start_posting(&handle, &app, one, item);
@@ -1021,6 +1067,18 @@ fn schedule(handle: AppHandle) {
         }
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// Pemberitahuan sebelum posting terjadwal mulai, supaya jendela atau HP yang bergerak sendiri tidak mengagetkan.
+fn announce(data: &Data, time: u64, now: u64) {
+    let list: Vec<_> = data.postings.iter().filter(|p| p.status == Status::Waiting && p.time == time).collect();
+    let owners: Vec<_> = list.iter().filter_map(|p| data.accounts.iter().find(|a| a.id == p.account)).collect();
+    let mut names: Vec<String> = owners.iter().map(|a| format!("{} {}", platform(&a.kind), a.name)).collect();
+    names.dedup();
+    let more = if names.len() > 3 { format!(" dan {} lainnya", names.len() - 3) } else { String::new() };
+    let care = if owners.iter().any(|a| !a.kind.is_empty()) { "Jangan sentuh HP sampai selesai. Klik untuk menutup." } else { "Klik untuk menutup." };
+    let lines = vec!["Posting terjadwal segera mulai".into(), format!("{}{more}", names.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), care.into()];
+    cover::announce(lines, Duration::from_millis(time - now + 2000));
 }
 
 fn start_posting(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, item: Posting) {
@@ -1117,7 +1175,7 @@ fn main() {
             let mut log = Log::open(dir.join("log.jsonl"));
             log.adopt(&store.data.tasks.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>());
             let log = Mutex::new(log);
-            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), job: Default::default(), view: Default::default(), in_tray: AtomicBool::new(false) });
+            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false) });
             view::tray(app)?;
             let handle = app.handle().clone();
             std::thread::spawn(move || schedule(handle));

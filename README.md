@@ -97,7 +97,7 @@ Tambah akun, pilih **TikTok di HP (USB)**, pilih HP-nya, lalu klik **Ambil dari 
 - **Pilih di HP** membekukan layar itu; klik elemennya di gambar. HP tidak ikut terketuk. Escape membatalkan.
 - **Pilih produk yang cocok** membuka produk di hasil pencarian satu per satu (paling banyak 5), karena TikTok menaruh isi Showcase sendiri di urutan teratas dan nama di daftarnya tidak terbaca. Merek dan nama modelnya harus sama; kata umum seperti "skort" atau "wanita" saja tidak cukup.
 - **Bila muncul** sampai **Akhir bagian** hanya dijalankan bila sasarannya tampil. Isi langkah "Tulis judul lagu" dan titik "Pakai lagu di baris 2" menentukan lagu pengganti.
-- Terposting berarti Posting sudah ditekan dan TikTok kembali ke halaman utama. TikTok menyelesaikan unggahannya sendiri, jadi biarkan HP menyala.
+- Terposting berarti Posting sudah ditekan dan TikTok kembali ke halaman utama (`MainActivity`), lalu ditunggu 10 detik. TikTok menyelesaikan unggahannya sendiri, jadi biarkan HP menyala.
 - HP yang terkunci dengan PIN tidak bisa dibuka dari PC, jadi posting terjadwal akan gagal dengan aman.
 - Salinan video ada di `DCIM/PanelPosting` dan dihapus dari HP setelah 3 hari.
 - `app/src/phone.rs` menjalankan langkahnya; `adb.rs`, `screen.rs`, `mirror.rs`, dan `ui/mirror.js` berasal dari Remot HP. `tools/scrcpy` berisi ADB dan scrcpy-server 5.2 dan harus ikut di samping exe.
@@ -112,6 +112,13 @@ Tambah akun, pilih **Shopee Video di HP (USB)**, lalu klik **Ambil dari HP**. Ca
 - Batas caption Shopee 150 karakter termasuk hashtag. `{{caption_pendek}}` memotong caption per kalimat dan mempertahankan hashtag.
 - "Link di bawah" menjadi "produk di video ini".
 - Beberapa langkah mengetuk titik layar (persen), karena umpan video Shopee tidak selalu terbaca. Di HP dengan ukuran layar lain, sesuaikan titiknya.
+
+## Selama posting berjalan
+
+- Bilah di atas panel menampilkan tujuan, video, langkah, dan antrean berikutnya di akun atau tab mana pun. Yang gagal tetap tampil sampai ditutup.
+- Kotak kecil di kanan bawah layar muncul sekitar 12 detik sebelum posting terjadwal, juga saat panel di tray.
+- Jendela Chrome yang tampak ditutup lapisan gelap yang menahan mouse dan keyboard sampai tugasnya selesai.
+- Langkah **Jendela Chrome** menyembunyikan atau menampilkan jendelanya untuk satu tugas saja. Di langkah 1, jendelanya tidak sempat muncul.
 
 ## Mode terang dan gelap
 
@@ -132,6 +139,7 @@ dikompilasi lalu panelnya terbuka lagi sendiri. Tutup jendela panel dev atau jen
 - `app/src/posting.rs` berisi aturan antrean dan status; penjadwalnya `schedule` di `main.rs`.
 - `app/src/share.rs` mengekspor dan mengimpor tugas.
 - `app/src/view.rs` mengatur jendela panel, mode ringkas, dan tray.
+- `app/src/cover.rs` menggambar lapisan di atas Chrome dan kotak pemberitahuan.
 - `app/src/window.rs` menyembunyikan jendela Chrome lewat Win32.
 - Tauri 2 + Rust. Kendali Chrome lewat CDP di `app/src/cdp.rs`, langkah di `app/src/runner.rs`.
 - Ikon tombol: Phosphor Icons 2.1.1 gaya Fill (MIT), disimpan di `app/ui/icons` sehingga jalan tanpa internet.

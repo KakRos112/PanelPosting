@@ -13,6 +13,7 @@ const ACTIONS = {
   key: ['Tekan tombol', false, 'Enter, Escape, Tab, ArrowDown, ArrowUp'],
   delay: ['Jeda', false, 'Detik'],
   publish: ['Publikasikan', true, 'Teks tanda berhasil (boleh kosong)'],
+  window: ['Jendela Chrome', false, ''],
   close: ['Tutup browser', false, ''],
   halt: ['Berhenti', false, 'Pesan'],
   note: ['Pemisah', false, ''],
@@ -42,7 +43,7 @@ const PHONE_BY = { text: 'Teks persis', contains: 'Mengandung teks', id: 'ID ele
 /** Nama dan ikon tiap jenis akun. */
 const PLATFORM = { '': ['Facebook Reels', 'facebook-logo'], tiktok: ['TikTok di HP', 'tiktok-logo', 'TikTok'], shopee: ['Shopee Video di HP', 'shopee', 'Shopee'] };
 const FIELDS = ['caption', 'link', 'hashtag', 'keyword'];
-const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question', product: 'shopping-bag', close: 'x-square', home: 'house' };
+const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question', product: 'shopping-bag', close: 'x-square', home: 'house', window: 'monitor' };
 const ABOUT = {
   open: 'Membuka alamat di Chrome.',
   click: 'Menekan tombol atau elemen di layar.',
@@ -59,6 +60,7 @@ const ABOUT = {
   scroll: 'Menggeser layar HP.',
   product: 'Membuka produk di hasil pencarian satu per satu sampai namanya cocok, lalu berhenti di halaman namanya.',
   close: 'Menutup browser atau aplikasi HP. Login tetap tersimpan.',
+  window: 'Menyembunyikan atau menampilkan jendela Chrome untuk tugas ini saja. Taruh di langkah 1 supaya jendelanya tidak sempat muncul.',
   home: 'Kembali ke layar beranda HP. Aplikasinya tetap berjalan di belakang.',
   if: 'Langkah di bawahnya sampai Akhir bagian hanya dijalankan bila sasarannya muncul.',
 };
@@ -70,6 +72,7 @@ let busy = false;
 let running = false; // tugas sedang dijalankan, bukan pekerjaan Chrome lain
 let logTask = ''; // tugas yang lognya ditampilkan
 let lastTask = '';
+let drawn = ''; // akun dan tugas yang terakhir digambar
 let jobTask = ''; // tugas yang terakhir berjalan
 let looking = false; // sedang melihat tugas lain selagi ada yang berjalan
 let attached = false; // tugasnya dimulai sebelum jendela ini dibuka
@@ -192,10 +195,19 @@ document.addEventListener('keydown', () => showTip(null), true);
 document.addEventListener('scroll', () => showTip(null), true);
 document.documentElement.addEventListener('pointerleave', () => showTip(null));
 
+const IDLE = 'Jalankan dan Coba selalu berhenti sebelum Publish.';
+let noticeTimer;
+/** Pesan di atas daftar langkah. Yang berhasil hilang sendiri; yang gagal menunggu ditutup, langkahnya diperbaiki, atau pindah tugas. */
 function notice(text, state = '') {
-  $('notice').textContent = text;
+  clearTimeout(noticeTimer);
+  $('notice').firstElementChild.textContent = text;
   $('notice').className = `notice ${state}`;
+  $('noticeClose').hidden = busy || text === IDLE;
+  if (state === 'ok') noticeTimer = setTimeout(clearNotice, 8000);
 }
+const clearNotice = () => notice(IDLE);
+$('noticeClose').onclick = clearNotice;
+clearNotice();
 
 /** Satu pekerjaan Chrome dalam satu waktu; galat selalu tampil. */
 async function work(text, task, stoppable = false) {
@@ -215,7 +227,9 @@ async function work(text, task, stoppable = false) {
 }
 async function settle() {
   running = false;
+  endJob();
   setBusy(false);
+  if ($('notice').firstElementChild.textContent !== IDLE) $('noticeClose').hidden = false;
   await flush().catch((e) => notice(String(e), 'fail'));
   data = await invoke('load');
   render();
@@ -235,9 +249,111 @@ function follow(id) {
 function attach(job) {
   follow(job.task);
   attached = running = true;
+  startJob(job);
   setBusy(true, true);
-  const name = data.tasks.find((t) => t.id === job.task)?.name;
-  notice(job.title ? `Memposting ${job.title}${name ? `, tugas ${name}` : ''}…` : 'Berjalan…');
+  // Keterangannya ada di bilah atas.
+  clearNotice();
+}
+
+// ---------- Bilah posting ----------
+/** Pekerjaan yang sedang berjalan, langkah terakhirnya, dan hasil posting yang belum ditutup. */
+let job = null;
+let jobStep = null;
+let ended = [];
+const DONE = { posted: ['ok', 'check-circle', 'Terposting'], failed: ['fail', 'x-circle', 'Gagal'], check: ['warn', 'warning-circle', 'Perlu dicek'], missed: ['warn', 'warning-circle', 'Terlewat'] };
+const goal = (id, title) => [PLATFORM[account(id)?.kind ?? '']?.[0], account(id)?.name ?? 'Akun dihapus', title].filter(Boolean).join(' · ');
+const upcoming = (from, to) => data.postings.filter((p) => p.status === 'waiting' && p.time > from && p.time <= to).sort((a, b) => a.time - b.time);
+const short = (list) => {
+  const names = [...new Set(list.map((p) => [PLATFORM[account(p.account)?.kind ?? ''][2] ?? 'Facebook', account(p.account)?.name].filter(Boolean).join(' ')))];
+  return names.slice(0, 3).join(', ') + (names.length > 3 ? ` dan ${names.length - 3} lainnya` : '');
+};
+function startJob(now) {
+  job = now;
+  jobStep = Object.values(now.results ?? {}).find((r) => r.state === 'run') ?? null;
+  markJob();
+  showJobs();
+}
+function endJob() {
+  job = jobStep = null;
+  markJob();
+  showJobs();
+}
+/** Tanda di pilihan tugas; pilihan akun menandainya saat menunya dibuka. */
+function markJob() {
+  for (const option of $('task').options) option.textContent = `${job?.task === option.value ? '▶ ' : ''}${data.tasks.find((t) => t.id === option.value)?.name ?? ''}`;
+}
+/** Bandingkan status lama dan baru, supaya hasil tiap posting terlihat dari akun mana pun, juga yang gagal sebelum langkah pertama. */
+function noteEnded(before, after) {
+  const old = new Map(before.map((p) => [p.id, p.status]));
+  for (const post of after) {
+    if (!DONE[post.status] || !ACTIVE.includes(old.get(post.id))) continue;
+    ended = ended.filter((p) => p.id !== post.id).concat(post);
+    if (post.status === 'posted') setTimeout(() => dropEnded(post.id), 10000);
+  }
+  // Yang sudah diposting ulang, ditandai, atau dihapus tidak perlu ditampilkan lagi.
+  ended = ended.filter((p) => after.some((q) => q.id === p.id && q.status === p.status)).slice(-4);
+}
+function dropEnded(id) {
+  ended = ended.filter((p) => p.id !== id);
+  showJobs();
+}
+function jobRow(kind, name, title, more, ...buttons) {
+  return el('div', { className: `job ${kind}` }, icon(name), el('div', { className: 'job-text' }, el('strong', { textContent: title }), ...more.filter(Boolean).map((text) => el('span', { textContent: text }))), ...buttons);
+}
+function showJobs() {
+  const rows = [];
+  const now = Date.now();
+  const button = (name, title, info, act, className = '') => hint(el('button', { type: 'button', className, onclick: act }, icon(name), title), title, info);
+  if (job) {
+    const next = upcoming(0, now);
+    const here = data.current === job.account && data.task === job.task;
+    rows.push(jobRow('run', 'circle-notch', `${job.title ? 'Memposting ke' : 'Menjalankan'} ${goal(job.account, job.title)}`,
+      [jobStep ? `Langkah ${jobStep.at} dari ${jobStep.total}: ${jobStep.label}` : 'Bersiap…', next.length && `Berikutnya: ${short(next)}`],
+      ...(here ? [] : [button('eye', 'Lihat', 'Pindah ke akun dan tugas yang sedang berjalan.', seeJob)]),
+      button('stop', 'Hentikan', 'Hentikan pekerjaan yang sedang berjalan.', askStop, 'danger')));
+  } else {
+    const next = upcoming(now, now + 15000);
+    if (next.length) rows.push(jobRow('soon', 'timer', `Posting terjadwal mulai ${Math.ceil((next[0].time - now) / 1000)} detik lagi`, [short(next.filter((p) => p.time === next[0].time))]));
+  }
+  for (const post of ended) {
+    const [state, name, text] = DONE[post.status];
+    rows.push(jobRow(state, name, `${text}: ${goal(post.account, fileName(post.video))}`, [post.status !== 'posted' && post.note],
+      ...(post.status === 'posted' ? [] : [button('eye', 'Lihat', 'Buka di tab Posting.', () => seePost(post))]),
+      hint(el('button', { type: 'button', className: 'only', onclick: () => dropEnded(post.id) }, icon('x')), 'Tutup', 'Hapus pemberitahuan ini. Postingnya tetap ada di tab Posting.')));
+  }
+  // Fokus tidak boleh hilang tiap kali langkahnya berganti.
+  const focus = [...$('jobs').querySelectorAll('button')].indexOf(document.activeElement);
+  $('jobs').replaceChildren(...rows);
+  if (focus >= 0) $('jobs').querySelectorAll('button')[focus]?.focus();
+}
+let counting = false;
+setInterval(() => {
+  if (!data) return;
+  const soon = !job && upcoming(Date.now(), Date.now() + 15000).length > 0;
+  if (soon || counting) showJobs();
+  counting = soon;
+}, 1000);
+async function seeJob() {
+  const { account: owner, task: id } = job;
+  if (data.current !== owner) await chooseAccount(owner);
+  if (data.task !== id) await changeTask('select_task', { id });
+  if (logOpen()) showLog(false);
+  showJobs();
+}
+async function seePost(post) {
+  if (document.body.classList.contains('compact')) await compact(false);
+  place = null;
+  filter = post.status;
+  showTab('posts');
+  dropEnded(post.id);
+}
+/** Posting yang dihentikan di tengah jalan bisa berakhir Perlu dicek, jadi dipastikan dulu. */
+function askStop(event) {
+  if (!job?.title) return invoke('stop');
+  event.stopPropagation();
+  const box = event.currentTarget.getBoundingClientRect();
+  const pressed = data.postings.some((p) => p.status === 'publishing');
+  menu(box.right - 260, box.bottom + 4, [[pressed ? 'Ya, hentikan (tombol Posting sudah ditekan)' : 'Ya, hentikan posting ini', () => invoke('stop'), false, 'stop'], ['Lanjutkan posting', () => {}, false, 'play']]);
 }
 
 function setBusy(on, stoppable = false) {
@@ -402,7 +518,7 @@ const ranked = () => [...data.accounts].sort((a, b) => Object.keys(PLATFORM).ind
 $('account').onclick = (event) => {
   event.stopPropagation();
   const box = $('account').getBoundingClientRect();
-  menu(box.left, box.bottom + 4, ranked().map((a) => [a.name, () => a.id === data.current || chooseAccount(a.id), false, PLATFORM[a.kind][1], a.id === data.current, a.kind || 'facebook']));
+  menu(box.left, box.bottom + 4, ranked().map((a) => [`${a.name}${job?.account === a.id ? ' (sedang berjalan)' : ''}`, () => a.id === data.current || chooseAccount(a.id), false, PLATFORM[a.kind][1], a.id === data.current, a.kind || 'facebook']));
 };
 async function chooseAccount(id) {
   try {
@@ -1158,7 +1274,7 @@ function postActions(post) {
   });
   const { id, status } = post;
   const list = [];
-  if (status === 'running' || status === 'publishing') return [button('stop', 'Hentikan', 'Menghentikan posting ini. Bila Publish sudah ditekan, statusnya menjadi Perlu dicek.', () => invoke('stop'))];
+  if (status === 'running' || status === 'publishing') return [button('stop', 'Hentikan', 'Menghentikan posting ini. Bila Publish sudah ditekan, statusnya menjadi Perlu dicek.', askStop)];
   if (['waiting', 'missed', 'failed'].includes(status)) {
     list.push(sure('paper-plane-tilt', status === 'failed' ? 'Coba lagi' : 'Posting sekarang', 'Memposting video ini sekarang juga.', 'Ya, posting sekarang', () => actPost(id, 'time', Date.now())));
     list.push(button('clock-clockwise', 'Ubah jam', 'Pindahkan ke jam lain.', () => askTime(post)));
@@ -1561,7 +1677,12 @@ function render() {
   document.body.dataset.kind = now?.kind ?? '';
   $('account').dataset.platform = now ? now.kind || 'facebook' : '';
   $('task').replaceChildren(...tasksOf().map((t) => el('option', { value: t.id, textContent: t.name, selected: t.id === data.task })));
+  markJob();
   if (at() < 0) selected = null;
+  // Pesan milik tugas atau akun sebelumnya tidak berlaku di sini.
+  if (drawn && drawn !== `${data.current} ${data.task}` && !(busy && !attached)) clearNotice();
+  if (drawn !== `${data.current} ${data.task}`) showJobs();
+  drawn = `${data.current} ${data.task}`;
   if (data.task !== lastTask) {
     lastTask = data.task;
     looking = running && data.task !== jobTask;
@@ -1631,7 +1752,7 @@ function stepButtons() {
   hint($('lock'), locked() ? 'Langkah terkunci' : 'Kunci langkah', locked() ? 'Langkah tidak bisa diubah, tetapi tetap bisa dijalankan. Klik untuk membuka kunci.' : 'Mencegah langkah berubah atau terhapus tanpa sengaja.');
   setIcon($('hidden'), data.hidden ? 'ghost' : 'monitor');
   $('hidden').setAttribute('aria-pressed', data.hidden);
-  hint($('hidden'), data.hidden ? 'Chrome disembunyikan' : 'Chrome ditampilkan', data.hidden ? 'Tugas berjalan tanpa jendela Chrome. Klik untuk menampilkannya, atau klik Buka Chrome untuk melihat sebentar.' : 'Klik supaya tugas berjalan tanpa jendela Chrome. Bisa diganti kapan saja, juga saat tugas berjalan.');
+  hint($('hidden'), data.hidden ? 'Chrome disembunyikan' : 'Chrome ditampilkan', data.hidden ? 'Tugas berjalan tanpa jendela Chrome, kecuali yang punya langkah Jendela Chrome. Klik untuk menampilkannya, atau klik Buka Chrome untuk melihat sebentar.' : 'Klik supaya tugas berjalan tanpa jendela Chrome. Bisa diganti kapan saja, juga saat tugas berjalan.');
 }
 
 function select(id) {
@@ -1787,8 +1908,11 @@ function drawEditor() {
     if (key === 'action' && value === 'publish') Object.assign(step, { value: '', timeout: Math.max(60, step.timeout), label: step.action === 'halt' ? 'Publikasikan' : step.label });
     if (key === 'action' && value === 'product') Object.assign(step, { by: 'text', target: 'button_add_product', near: '', value: '{{judul}}' });
     // Langkah baru belum punya nama; ketiga aksi ini tidak perlu isian lain.
-    if (key === 'action' && ['product', 'close', 'home'].includes(value) && !step.label.trim()) step.label = acts()[value][0];
+    if (key === 'action' && ['product', 'close', 'home', 'window'].includes(value) && !step.label.trim()) step.label = acts()[value][0];
+    if (key === 'action' && value === 'window') Object.assign(step, { value: 'Sembunyikan' });
     step[key] = value;
+    // Yang gagal baru saja diperbaiki, jadi pesannya tidak berlaku lagi.
+    if (!busy && results[step.id]?.state === 'fail') clearNotice();
     delete results[step.id];
     later('steps');
     drawSteps();
@@ -1811,12 +1935,14 @@ function drawEditor() {
     const next = Math.min(max, Math.max(min, now + by * (e.shiftKey ? 1 : 0.1)));
     e.target.value = String(Math.round(next * 100) / 100);
     store(e.target.value);
-  }, onblur: (e) => (e.target.value = step[key]) });
+  }, onblur: (e) => (e.target.value = Math.max(min, Number(step[key])) || step[key]), value: Math.max(min, Number(step[key])) || step[key] });
   const NUDGE = 'Panah atas/bawah mengubah 0.1 detik. Dengan Shift, 1 detik.';
 
   const parts = [];
   const extra = [];
   const failed = results[step.id]?.state === 'fail' ? results[step.id].text : '';
+  // Panel memang menunggu selama ini setelah Posting ditekan, jadi angkanya ditampilkan apa adanya.
+  const least = step.action === 'publish' ? 90 : 0.1;
   if (failed) extra.push(el('p', { className: 'error', textContent: failed }));
   extra.push(hint(el('button', { type: 'button', className: 'only shut', onclick: closeEditor }, icon('x')), 'Tutup isian', 'Perubahan sudah tersimpan sendiri. Escape atau klik area kosong juga menutup.'));
   parts.push(el('div', { className: 'pair' }, choice('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]]))), input('Nama langkah', 'label')));
@@ -1835,10 +1961,10 @@ function drawEditor() {
         save('target', target, true);
       } }, ...list.map((c, i) => el('option', { value: i, textContent: `${c.label}: ${c.target}`, selected: c.target === step.target && c.by === step.by })))));
     }
-    parts.push(el('div', { className: 'pair' }, choice('Cari dengan', 'by', onPhone() ? PHONE_BY : BY), number('Batas menunggu (detik)', 'timeout', 0.1, 1800, (text) => {
+    parts.push(el('div', { className: 'pair' }, choice('Cari dengan', 'by', onPhone() ? PHONE_BY : BY), number(step.action === 'publish' ? 'Paling lama menunggu (detik, minimal 90)' : 'Batas menunggu (detik)', 'timeout', least, 1800, (text) => {
       const value = Number(text.trim().replace(',', '.'));
-      if (value > 0) save('timeout', Math.min(1800, Math.max(0.1, value)));
-    })), el('p', { className: 'hint', textContent: NUDGE }));
+      if (value > 0) save('timeout', Math.min(1800, Math.max(least, value)));
+    })), el('p', { className: 'hint', textContent: step.action === 'publish' ? 'Begitu postingnya terbukti berhasil, panel langsung lanjut tanpa menunggu habis. Kalau waktunya habis, statusnya Perlu dicek.' : NUDGE }));
     if (onPhone() && step.by !== 'point') parts.push(input('Paling dekat di bawah teks (boleh kosong)', 'near'));
   }
   if (step.action === 'delay') {
@@ -1848,6 +1974,10 @@ function drawEditor() {
     if (['open', 'type', 'upload'].includes(step.action) && !onPhone()) {
       parts.push(el('p', { className: 'hint', textContent: 'Variabel: {{fanspage}} {{video}} {{caption}} {{link}} {{hashtag}} {{teks_tombol}}' }));
     }
+  }
+  if (step.action === 'window') {
+    parts.push(choice('Jendela', 'value', { Sembunyikan: 'Sembunyikan', Tampilkan: 'Tampilkan' }),
+      el('p', { className: 'hint', textContent: 'Berlaku untuk tugas ini saja, dan didahulukan dari tombol Chrome ditampilkan/disembunyikan di atas. Di langkah 1, jendelanya langsung tersembunyi sejak Chrome dibuka.' }));
   }
   if (step.action === 'close') {
     parts.push(el('p', { className: 'hint', textContent: onPhone()
@@ -2090,6 +2220,8 @@ function run(from, only) {
 const doneText = (text) => (data.hidden && !onPhone() && !text.endsWith('terposting.') ? `${text} Klik Buka Chrome untuk melihatnya.` : text);
 await listen('step', ({ payload }) => {
   results[payload.id] = payload;
+  if (payload.state === 'run') jobStep = payload;
+  showJobs();
   drawSteps();
   if (payload.state === 'fail' && steps().some((s) => s.id === payload.id)) select(payload.id);
   $('steps').querySelector(`[data-id="${CSS.escape(payload.id)}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -2098,23 +2230,27 @@ await listen('step', ({ payload }) => {
 async function finish(job) {
   if (!attached) return;
   attached = false;
-  notice(job.state === 'ok' ? doneText(job.text) : job.text, job.state);
+  // Hasil posting tampil di bilah atas.
+  if (!job.title) notice(job.state === 'ok' ? doneText(job.text) : job.text, job.state);
   await settle();
 }
 await listen('begin', ({ payload }) => {
   follow(payload.task);
+  startJob(payload);
   if (busy) return;
   results = {};
   drawSteps();
   attach(payload);
 });
 await listen('postings', ({ payload }) => {
+  noteEnded(data.postings, payload);
   data.postings = payload;
   showPosts();
+  showJobs();
 });
 await listen('done', ({ payload }) => finish(payload));
 $('run').onclick = () => run(0, false);
-$('stop').onclick = () => invoke('stop');
+$('stop').onclick = askStop;
 
 // ---------- Log ----------
 const LOGMARK = { ...MARK, start: 'play', end: 'stop' };
@@ -2224,7 +2360,7 @@ const PARKED = 'sebelum-tray';
 $('tray').onclick = async () => {
   try {
     await flush();
-    const state = { selected, results, options, clipboard, running, log: logOpen(), tab, picked: [...picked], notice: [$('notice').textContent, $('notice').className.replace('notice', '').trim()], history: [...history] };
+    const state = { selected, results, options, clipboard, running, log: logOpen(), tab, picked: [...picked], notice: [$('notice').firstElementChild.textContent, $('notice').className.replace('notice', '').trim()], postings: data.postings.map(({ id, status }) => ({ id, status })), ended, history: [...history] };
     localStorage.setItem(PARKED, JSON.stringify(state));
     await invoke('to_tray');
   } catch (error) {
@@ -2243,6 +2379,8 @@ data = await invoke('load');
   if (parked) {
     ({ selected, results, options, clipboard } = parked);
     for (const [id, past] of parked.history) history.set(id, past);
+    ended = parked.ended ?? [];
+    noteEnded(parked.postings ?? [], data.postings);
     notice(...parked.notice);
     showLog(parked.log);
     parked.picked.forEach((path) => picked.add(path));
@@ -2252,10 +2390,11 @@ data = await invoke('load');
   if (job.running || parked?.running) Object.assign(results, job.results);
   if (job.running) {
     attach(job);
-  } else if (parked?.running) notice(job.state === 'ok' ? doneText(job.text) : job.text, job.state);
+  } else if (parked?.running && !job.title) notice(job.state === 'ok' ? doneText(job.text) : job.text, job.state);
 }
 render();
 showPosts();
+showJobs();
 showSample();
 refresh();
 if (attached) {

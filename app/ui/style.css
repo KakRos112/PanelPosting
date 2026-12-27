@@ -41,7 +41,21 @@ button:disabled, fieldset:disabled { opacity: .5; cursor: default; }
 .main { background: #1b5fd0; border-color: #1b5fd0; color: #fff; }
 .danger { background: #b3261e; border-color: #b3261e; color: #fff; }
 .hint { color: var(--dim); font-size: 13px; margin: 0 0 10px; }
-.notice { margin: 0 0 8px; color: var(--dim); overflow-wrap: anywhere; max-height: 84px; overflow: auto; flex: none; }
+.notice { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 8px; color: var(--dim); overflow-wrap: anywhere; max-height: 84px; overflow: auto; flex: none; }
+.notice span { flex: 1; min-width: 0; }
+.notice .only { padding: 3px 5px; }
+.notice .icon { width: 12px; height: 12px; }
+
+/* Posting yang berjalan, tampil di akun, tugas, dan tab mana pun */
+#jobs { flex: none; }
+.job { --tone: var(--blue); display: flex; align-items: center; gap: 10px; padding: 7px 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--tone) 16%, var(--card)); }
+.job.ok { --tone: var(--green); }
+.job.fail { --tone: var(--red); }
+.job.warn, .job.soon { --tone: var(--amber); }
+.job > .icon { width: 20px; height: 20px; color: var(--tone); }
+.job-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 14px; overflow-wrap: anywhere; }
+.job-text span { color: var(--dim); }
+.job button { flex: none; }
 .notice.fail, .error { color: var(--red); }
 .notice.ok { color: var(--green); }
 .error:empty { display: none; }
@@ -158,9 +172,9 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 #steps .kind { display: flex; align-items: center; justify-content: center; }
 #steps .kind .icon { width: 18px; height: 18px; }
 #steps .result .icon { width: 18px; height: 18px; }
-#steps li.run .result .icon, [data-pick].wait .icon, #loading .icon { animation: spin 1s linear infinite; color: var(--blue); }
+#steps li.run .result .icon, .job.run > .icon, [data-pick].wait .icon, #loading .icon { animation: spin 1s linear infinite; color: var(--blue); }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { #steps li.run .result .icon, [data-pick].wait .icon, #loading .icon { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #steps li.run .result .icon, .job.run > .icon, [data-pick].wait .icon, #loading .icon { animation: none; } }
 #steps .dim { color: var(--dim); font-size: 13px; }
 #steps li:hover { background: color-mix(in srgb, var(--blue) 8%, var(--card)); }
 #steps li[aria-selected=true] { background: color-mix(in srgb, var(--blue) 20%, var(--card)); }
