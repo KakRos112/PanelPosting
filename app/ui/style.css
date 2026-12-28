@@ -473,3 +473,43 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--blue); outline-off
 #postInfo .hint { flex: 1 1 170px; margin: 0; }
 #postDay { flex: 0 1 auto; margin: 0; }
 #postDay button { white-space: nowrap; }
+
+/* Tab Produksi */
+#makes { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--card); user-select: none; }
+#makes li { display: grid; grid-template-columns: 19px 44px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 19px; }
+#makes li:has(.tick:checked) { background: color-mix(in srgb, var(--blue) 13%, var(--card)); }
+#makes li.running { background: color-mix(in srgb, var(--blue) 8%, var(--card)); }
+#makes .thumb { width: 44px; height: 52px; border-radius: 4px; background: #15181d; object-fit: cover; }
+#makes p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#makes .note { color: var(--dim); }
+#makes .badge { font-weight: 600; }
+#makes .acts { display: flex; gap: 4px; }
+#makes .acts button { padding: 6px; }
+#makes .empty { display: block; padding: 16px; color: var(--dim); }
+#makeNow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--blue); border-radius: 6px; background: color-mix(in srgb, var(--blue) 10%, var(--card)); }
+#makeNow.held { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--card)); }
+#makeNow p { flex: 1 1 220px; margin: 0; overflow-wrap: anywhere; }
+#makeNow span { color: var(--dim); }
+#studioNote, #makeNote { flex: 1; min-width: 0; margin: 0; }
+#studioBar button, #shopeeOpen { flex: none; }
+#makePane > .bar, #makePane > p, #makeNow { flex: none; }
+#presets { display: grid; gap: 6px; max-height: 220px; overflow: auto; margin-bottom: 12px; }
+.preset { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.preset:has(input:checked) { border-color: var(--blue); }
+.preset label { display: flex; flex: 1; align-items: center; gap: 10px; margin: 0; color: var(--text); font-size: 14px; cursor: pointer; }
+.preset label > input:not([type=checkbox]) { display: block; flex: none; width: auto; margin: 0; }
+.preset .thumb { width: 32px; height: 56px; border-radius: 4px; background: #15181d; object-fit: cover; }
+#makeSongs { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tickline { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
+#history { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: 46vh; overflow: auto; margin-bottom: 12px; padding: 3px; }
+#history button { padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: #15181d; }
+#history button[aria-pressed=true] { border-color: var(--blue); outline: 2px solid var(--blue); }
+#history .thumb { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; }
+#reviewDialog h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reviewFrame { display: grid; place-items: center; min-height: 200px; margin-bottom: 12px; }
+#reviewFrame img { max-width: 100%; max-height: 66vh; border-radius: 6px; }
+#makeAccount { max-width: 260px; min-width: 0; }
+/* Nama yang panjang dipotong, sisa kreditnya tidak. */
+#makeAccount span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#makeAccount b { flex: none; }
+#makeAccount b:empty { display: none; }

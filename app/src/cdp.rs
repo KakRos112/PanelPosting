@@ -12,7 +12,7 @@ pub struct Cdp {
     events: Vec<Value>,
 }
 
-const KEEP: [&str; 2] = ["Page.fileChooserOpened", "Overlay.inspectNodeRequested"];
+const KEEP: [&str; 3] = ["Page.fileChooserOpened", "Overlay.inspectNodeRequested", "Browser.downloadProgress"];
 
 impl Cdp {
     pub fn connect(url: &str) -> Result<Self, String> {

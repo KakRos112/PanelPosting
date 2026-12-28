@@ -113,7 +113,32 @@ gambar layar. Tersimpan di `data/log.jsonl` (1000 catatan terakhir); gambarnya d
 
 Panel membaca `http://127.0.0.1:3211/api/shopee/products` tiap 30 detik dan saat jendelanya aktif, lalu mencocokkan lokasi video.
 Rupa Studio harus memakai folder video yang sama. Data terakhir tetap dipakai saat Rupa Studio mati. Isi yang diubah di panel
-didahulukan sampai **Pakai lagi dari Rupa Studio** diklik. Panel tidak mengubah apa pun di Rupa Studio.
+didahulukan sampai **Pakai lagi dari Rupa Studio** diklik. Selain lewat tab Produksi, panel tidak mengubah apa pun di Rupa Studio.
+
+## Produksi video
+
+Tab **Produksi** membuat video dari produk Rupa Studio: gambar dan prompt di Studio, video di Google Flow, lalu suaranya diganti lagu MP3. Hasilnya, misalnya `P007.mp4`, masuk ke folder video dan terpasang ke produknya. Tidak ada yang diposting dari tab ini.
+Perlu Rupa Studio dan FFmpeg di PATH.
+
+Baris paling atas menunjukkan apakah Rupa Studio menyala. **Nyalakan Studio** menjalankannya di tray Windows tanpa membuka browser, dan setelah menyala tombolnya menjadi **Buka Studio**. Tab browsernya boleh ditutup supaya hemat RAM; selama ikonnya masih di tray, gambar tetap bisa dibuat.
+
+Produk tetap dicari di browser biasa dan dikirim lewat ekstensi Shopee Analyzer; **Cari di Shopee** membuka Shopee di browser bawaan. Selama tab **Produksi** terbuka, produk yang baru dikirim muncul sendiri dengan tanda **Baru**.
+
+1. Klik **Setelan**, lalu **Ambil dari Studio**. Pilih satu hasil 9:16 yang wajah, gaya, latar, dan durasinya ingin dipakai lagi.
+2. Pilih folder MP3. Lagu dipakai bergiliran, mendahulukan yang durasinya pas. Lagu yang lebih pendek dari video ditolak sebelum kredit terpakai.
+3. Centang produknya, klik **Jalankan**. Jumlah kredit Flow ditampilkan dulu.
+4. Periksa gambarnya (ikon mata), lalu **Setujui**. Kredit baru terpakai setelah ini. Pemeriksaan bisa dimatikan di **Setelan**.
+
+- Produk dikerjakan satu per satu. Yang gagal dilewati beserta alasannya; dua kegagalan berturut-turut, login, verifikasi, kuota, atau harga yang tidak biasa menahan antrean sampai **Lanjutkan** diklik.
+- Setelan Flow selalu Video, Frame dengan satu gambar awal, 9:16, Omni 1.2 Flash, 720p, x1. Tiap produk memakai project baru.
+- Tombol pembuatan di Flow hanya ditekan sekali per produk. Panel yang tertutup di tengah jalan mengambil videonya dari project yang sama. Bila hasilnya tidak jelas, statusnya **Perlu dicek di Flow** dan tidak diulang sendiri: **Cek lagi** membuka project yang sama tanpa kredit baru, **Buat ulang** memakai kredit lagi.
+- Selama bekerja, jendela Flow ditutup peringatan supaya tidak terklik. **Tutup peringatan** membukanya tanpa menghentikan proses, dan **Kunci lagi** di panel memasangnya kembali.
+- **Sembunyikan jendela Flow** di **Setelan** membuat Chrome bekerja di luar layar. Ini jendela biasa yang dipindah, bukan mode headless, supaya Google tidak menganggapnya robot. Jendelanya muncul sendiri bila perlu login atau verifikasi.
+- Tombol bernama akun di sebelah **Setelan** berisi daftar akun Flow: pilih bawaannya, tambah akun, buka jendelanya untuk login, ganti nama, atau hapus. Akun untuk satu kali jalan dipilih saat mengklik **Jalankan**, dan untuk satu produk lewat ikon pensil. Video yang sudah dibayar selalu diambil dari akun yang membuatnya.
+- Sisa kredit tampil di sebelah nama akun Flow. Antrean mengeceknya sebelum dan sesudah tiap video, dan berhenti sebelum tombol pembuatan ditekan bila kreditnya kurang. **Cek kredit** di daftar akun membacanya kapan saja lewat tab sementara, tanpa memakai kredit.
+- **Pindah ke akun lain bila kreditnya habis**, di dialog **Jalankan** dan di **Setelan**, melanjutkan video yang belum dibayar di akun Flow lain yang kreditnya cukup. Akun yang belum login dilewati. Antrean baru berhenti bila tidak ada akun yang siap.
+- Login cukup sekali per akun. Datanya di `data/chrome/flow` dan `data/chrome/flow-<id>`, antrean dan salinan setelannya di `data/produksi`.
+- Posting terjadwal tetap berjalan selama produksi.
 
 ## Data
 
@@ -179,6 +204,7 @@ dikompilasi lalu panelnya terbuka lagi sendiri. Tutup jendela panel dev atau jen
 - `app/src/share.rs` mengekspor dan mengimpor tugas.
 - `app/src/view.rs` mengatur jendela panel, mode ringkas, dan tray.
 - `app/src/cover.rs` menggambar lapisan di atas Chrome dan kotak pemberitahuan.
+- `app/src/produce.rs` menjalankan antrean produksi, `app/src/flow.rs` mengendalikan Google Flow, dan `app/src/page/flow.js` membaca halamannya. `app/tests-page/flow.html` tiruannya untuk tes; `PANEL_FLOW` memakai halaman tiruan itu di build uji.
 - `app/src/notify.rs` mengirim notifikasi Windows dan mendaftarkan alamat kliknya di registry pengguna (`HKCU\Software\Classes`).
 - `app/src/window.rs` menyembunyikan jendela Chrome lewat Win32.
 - Tauri 2 + Rust. Kendali Chrome lewat CDP di `app/src/cdp.rs`, langkah di `app/src/runner.rs`.

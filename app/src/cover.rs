@@ -29,7 +29,7 @@ struct Button {
 
 /// Isi satu jendela. Baris pertama judul, sisanya keterangan.
 pub struct Pane {
-    open: AtomicBool,
+    open: Arc<AtomicBool>,
     lines: Mutex<Vec<String>>,
     buttons: Vec<Button>,
     areas: Mutex<Vec<RECT>>,
@@ -39,13 +39,17 @@ pub struct Pane {
 }
 
 impl Pane {
-    fn new(lines: Vec<String>, buttons: Vec<Button>) -> Arc<Self> {
-        Arc::new(Pane { lines: Mutex::new(lines), buttons, open: AtomicBool::new(false), areas: Default::default(), armed: Default::default(), dirty: AtomicBool::new(true), done: AtomicBool::new(false) })
+    fn new(lines: Vec<String>, open: Arc<AtomicBool>, buttons: Vec<Button>) -> Arc<Self> {
+        Arc::new(Pane { lines: Mutex::new(lines), buttons, open, areas: Default::default(), armed: Default::default(), dirty: AtomicBool::new(true), done: AtomicBool::new(false) })
     }
 
     /// Selama tugas dijeda lapisannya disembunyikan, supaya Chrome bisa dipakai.
     pub fn open(&self, on: bool) {
         self.open.store(on, Ordering::SeqCst);
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.load(Ordering::SeqCst)
     }
 
     /// Ganti baris langkah.
@@ -85,15 +89,34 @@ pub struct Cover {
 impl Cover {
     /// `about`: tujuan dan videonya. `stop` dipanggil setelah pengguna memastikan.
     pub fn over(port: u16, about: String, stop: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        Self::make(port, about, stop, false)
+    }
+
+    /// Seperti `over`, tetapi peringatannya boleh ditutup, misalnya untuk menyelesaikan verifikasi Google.
+    pub fn shield(port: u16, about: String, stop: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        Self::make(port, about, stop, true)
+    }
+
+    fn make(port: u16, about: String, stop: impl Fn() + Send + Sync + 'static, closable: bool) -> Result<Self, String> {
         let process = window::process(port)?;
         let hide = move || {
             std::thread::spawn(move || window::place(port, true));
         };
-        let lines = vec!["Panel Posting sedang bekerja di jendela ini".into(), about, "Bersiap…".into(), "Mouse dan keyboard dikunci sampai selesai, supaya tidak ada yang terklik. Jangan tutup jendela ini.".into()];
-        let pane = Pane::new(lines, vec![
+        let mut lines = vec!["Panel Posting sedang bekerja di jendela ini".into(), about, "Bersiap…".into(), "Mouse dan keyboard dikunci sampai selesai, supaya tidak ada yang terklik. Jangan tutup jendela ini.".into()];
+        if closable {
+            lines.push("Perlu mengklik sesuatu? Tutup peringatan ini. Prosesnya tetap berjalan.".into());
+        }
+        let open = Arc::new(AtomicBool::new(false));
+        let shut = open.clone();
+        let mut buttons = Vec::new();
+        if closable {
+            buttons.push(Button { text: "Tutup peringatan", again: "", act: Box::new(move || shut.store(true, Ordering::SeqCst)) });
+        }
+        buttons.extend([
             Button { text: "Sembunyikan jendela", again: "", act: Box::new(hide) },
             Button { text: "Hentikan", again: "Klik lagi untuk menghentikan", act: Box::new(stop) },
         ]);
+        let pane = Pane::new(lines, open, buttons);
         let own = pane.clone();
         let thread = std::thread::spawn(move || {
             let Some(hwnd) = make(&own, WINDOW_EX_STYLE(0), 205) else { return };
@@ -125,7 +148,7 @@ impl Drop for Cover {
 /// Kotak kecil di kanan bawah layar, tanpa mengambil fokus. Klik untuk menutup.
 pub fn announce(lines: Vec<String>, time: Duration) {
     std::thread::spawn(move || {
-        let pane = Pane::new(lines, Vec::new());
+        let pane = Pane::new(lines, Default::default(), Vec::new());
         let Some(hwnd) = make(&pane, WS_EX_TOPMOST | WS_EX_NOACTIVATE, 245) else { return };
         let mut area = RECT::default();
         unsafe {

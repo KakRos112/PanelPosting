@@ -1,8 +1,9 @@
 //! Uji dengan Chrome sungguhan (tanpa jendela) dan halaman tiruan lokal. Tidak menyentuh Facebook.
 
+use crate::flow::{Flow, Trouble};
 use crate::runner::{Done, Published, Runner};
 use crate::store::{defaults, Step};
-use crate::{chrome, cookies, template};
+use crate::{chrome, cookies, template, window};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -29,13 +30,21 @@ impl Drop for Profile {
 }
 
 fn serve() -> String {
+    host(include_str!("../tests-page/reels.html"))
+}
+
+fn host(body: &'static str) -> String {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", server.local_addr().unwrap());
     std::thread::spawn(move || {
         for mut stream in server.incoming().flatten() {
             std::thread::spawn(move || {
-                let _ = stream.read(&mut [0; 4096]);
-                let body = include_str!("../tests-page/reels.html");
+                let mut ask = [0; 4096];
+                let size = stream.read(&mut ask).unwrap_or(0);
+                if ask[..size].starts_with(b"GET /video.mp4") {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 5\r\nConnection: close\r\n\r\nvideo");
+                    return;
+                }
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             });
         }
@@ -175,4 +184,130 @@ fn cookies_survive_a_restart_and_are_replaced() {
     std::thread::sleep(std::time::Duration::from_secs(1));
     let port = chrome::open(&profile.0, &QUIET).unwrap();
     assert_eq!(cookies::user(&mut chrome::browser(port).unwrap()).unwrap().as_deref(), Some("222"));
+}
+
+/// Alur Flow lengkap di halaman tiruan. Hasilnya: berapa kali tombol pembuatan ditekan, dan galat yang muncul.
+fn film(mode: &str) -> (u64, Option<Trouble>) {
+    film_in(mode, false)
+}
+
+/// `hidden`: jendela biasa di luar layar, bukan Chrome tanpa jendela.
+fn film_in(mode: &str, hidden: bool) -> (u64, Option<Trouble>) {
+    let profile = Profile::new();
+    let stop = AtomicBool::new(false);
+    let home = format!("{}?mode={mode}", host(include_str!("../tests-page/flow.html")));
+    chrome::hush_downloads(&profile.0);
+    let port = chrome::open(&profile.0, if hidden { &[window::AWAY] } else { &["--headless=new", "--window-size=1200,900"] }).unwrap();
+    if hidden {
+        window::place(port, true).unwrap();
+    }
+    let mut flow = Flow::open(port, &home, &stop).unwrap();
+    let image = profile.0.join("P001-abc.png");
+    std::fs::write(&image, b"gambar").unwrap();
+    let prompt = "Baris satu.\n\n[00s-01s] NEAR: \"dia\" tersenyum.\n";
+    let mut marked = false;
+    let mut all = || -> Result<(), Trouble> {
+        flow.enter()?;
+        let before = flow.balance()?;
+        assert_eq!((before.left, before.reset.as_str()), (1720, "Direset pada 12 Jan pukul 14.30"));
+        let project = flow.prepare(&image, prompt, 10)?;
+        flow.generate(prompt, 10, || {
+            marked = true;
+            Ok(())
+        })?;
+        flow.watch(|_| {})?;
+        // Setelah panel dibuka ulang, videonya diambil dari project yang sama.
+        flow.resume(&project)?;
+        flow.watch(|_| {})?;
+        let file = flow.save(&profile.0.join("unduhan"))?;
+        assert_eq!(std::fs::read(file).unwrap(), b"video");
+        // Dicek lewat tab lain; project-nya tetap terbuka dan tabnya tidak tertinggal.
+        assert_eq!(crate::flow::peek(port, &home, &stop).unwrap().left, 1690);
+        assert_eq!(flow.resume(&project), Ok(()));
+        let tabs = chrome::browser(port).unwrap().call("Target.getTargets", json!({})).unwrap();
+        assert_eq!(tabs["targetInfos"].as_array().unwrap().iter().filter(|t| t["type"] == "page").count(), 1);
+        Ok(())
+    };
+    let error = all().err();
+    if hidden {
+        // Gelembung unduhan Chrome muncul sesaat setelah unduhannya selesai.
+        let process = window::process(port).unwrap();
+        for _ in 0..15 {
+            assert!(window::shown(process).is_empty(), "ada jendela yang tampak di layar");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    let mut page = chrome::tab(port, &["127.0.0.1"]).unwrap();
+    let clicks = page.call("Runtime.evaluate", json!({ "expression": "Number(localStorage.clicks)" })).unwrap()["result"]["value"].as_u64().unwrap_or(0);
+    assert_eq!(marked, clicks > 0, "pembuatan harus tercatat sebelum tombolnya ditekan");
+    (clicks, error)
+}
+
+#[test]
+fn flow_makes_one_video_and_downloads_it() {
+    assert_eq!(film("tour"), (1, None));
+}
+
+#[test]
+fn hidden_flow_never_shows_a_window() {
+    assert_eq!(film_in("", true), (1, None));
+}
+
+#[test]
+fn flow_spends_nothing_when_the_price_or_login_is_wrong() {
+    for (mode, word) in [("pricey", "60 kredit"), ("login", "login")] {
+        match film(mode) {
+            (0, Some(Trouble::Pause(text) | Trouble::Login(text))) => assert!(text.contains(word), "{text}"),
+            other => panic!("{mode}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_card_without_a_video_is_shown_to_the_user() {
+    match film("fail") {
+        (1, Some(Trouble::Check(text))) => assert!(text.contains("Gagal membuat video"), "{text}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn unclear_flow_result_is_not_a_failure() {
+    assert!(matches!(film("silent"), (1, Some(Trouble::Check(_)))));
+}
+
+/// Sisa kredit di Flow asli, lewat tab sementara di Chrome yang sudah terbuka. Tidak memakai kredit.
+/// `PANEL_UJI_FLOW` berisi folder profilnya: `cargo test real_flow_shows -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_flow_shows_its_credits() {
+    let port = chrome::running(&PathBuf::from(std::env::var("PANEL_UJI_FLOW").unwrap())).unwrap();
+    println!("{:?}", crate::flow::peek(port, &crate::flow::home(), &AtomicBool::new(false)).unwrap());
+}
+
+/// Halaman Flow asli dengan jendela tersembunyi, sampai tepat sebelum tombol pembuatan. Tidak memakai kredit.
+/// `PANEL_UJI_FLOW` berisi folder profil yang sudah login: `cargo test hidden_window -- --ignored`.
+#[test]
+#[ignore]
+fn hidden_window_can_prepare_a_real_video() {
+    let dir = PathBuf::from(std::env::var("PANEL_UJI_FLOW").unwrap());
+    let stop = AtomicBool::new(false);
+    let port = chrome::open(&dir, &[crate::window::AWAY]).unwrap();
+    crate::window::place(port, true).unwrap();
+    let mut flow = Flow::open(port, &crate::flow::home(), &stop).unwrap();
+    flow.enter().unwrap();
+    if let Ok(image) = std::env::var("PANEL_UJI_GAMBAR") {
+        println!("{}", flow.prepare(&PathBuf::from(image), "Uji jendela tersembunyi.", 10).unwrap());
+    }
+    // Alamat project lama yang videonya sudah jadi, untuk membuktikan unduhannya.
+    if let Ok(project) = std::env::var("PANEL_UJI_PROJECT") {
+        flow.resume(&project).unwrap();
+        flow.watch(|_| {}).unwrap();
+        let file = flow.save(&std::env::temp_dir().join("panel-uji-unduhan")).unwrap();
+        println!("{} {}", file.display(), std::fs::metadata(&file).unwrap().len());
+    }
+    let shown = window::shown(window::process(port).unwrap()).len();
+    // Jendelanya milik pengguna, jadi ditampilkan lagi.
+    window::place(port, false).unwrap();
+    assert_eq!(shown, 0);
 }

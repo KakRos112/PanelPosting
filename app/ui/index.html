@@ -48,6 +48,7 @@
     <div class="tabline">
     <div class="tabs" role="tablist">
       <button id="tabContent" role="tab" aria-selected="true" aria-controls="contentPane">Konten</button>
+      <button id="tabMake" role="tab" aria-selected="false" aria-controls="makePane">Produksi</button>
       <button id="tabPosts" role="tab" aria-selected="false" aria-controls="postsPane">Posting</button>
       <button id="tabScreen" class="phone" role="tab" aria-selected="false" aria-controls="screenPane">Layar HP</button>
     </div>
@@ -83,6 +84,33 @@
       <div id="gallery"></div>
       <p id="sheetFresh" class="sheet-fresh" hidden><span></span> <button id="sheetFill" data-icon="plus" aria-label="Tambahkan ke Excel" data-tip="Menulis nama videonya di baris kosong berikutnya. Baris yang sudah ada tidak berubah.">Tambahkan ke Excel</button></p>
       <ol id="sheet" aria-label="Isi Excel" hidden></ol>
+    </div>
+    <div id="makePane" class="pane" role="tabpanel" aria-labelledby="tabMake" hidden>
+      <div id="studioBar" class="bar"><p class="hint" id="studioNote" role="status"></p><button id="studioButton"></button></div>
+      <div id="makeNow" role="status" hidden>
+        <p><strong id="makeText"></strong> <span id="makeLeft"></span></p>
+        <button id="makeLock" class="main" data-icon="lock-key" aria-label="Kunci lagi" data-tip="Pasang lagi peringatan di jendela Flow, supaya tidak ada yang terklik.">Kunci lagi</button>
+        <button id="makeFlow" data-icon="browser" aria-label="Buka Flow" data-tip="Tampilkan jendela Google Flow, misalnya untuk login atau verifikasi.">Buka Flow</button>
+        <button id="makeResume" class="main" data-icon="play" aria-label="Lanjutkan" data-tip="Teruskan antrean dari tahap terakhirnya. Yang sudah dibayar di Flow tidak dibuat dua kali.">Lanjutkan</button>
+        <button id="makeStop" class="danger" data-icon="stop" aria-label="Hentikan" data-tip="Hentikan antrean. Bisa dilanjutkan lagi nanti.">Hentikan</button>
+      </div>
+      <div class="bar">
+        <input id="makeSearch" type="search" placeholder="Cari produk" aria-label="Cari produk">
+        <button id="makeAccount" data-icon="globe" aria-haspopup="menu"><span></span><b></b></button>
+        <button id="makeSetup" data-icon="image" aria-label="Setelan" data-tip="Wajah, gaya, latar, lagu, dan folder tujuan.">Setelan</button>
+        <button id="makeReload" class="only" data-icon="arrows-clockwise" aria-label="Muat ulang" data-tip="Baca lagi daftar produk dari Rupa Studio."></button>
+      </div>
+      <div id="makeFilter" class="chips" role="group" aria-label="Saring produk"></div>
+      <div class="bar"><p id="makeNote" class="hint"></p><button id="shopeeOpen" data-icon="shopee" aria-label="Cari produk di Shopee" data-tip="Buka Shopee di browser bawaanmu. Kirim produknya lewat ekstensi Shopee Analyzer, nanti muncul sendiri di daftar ini.">Cari di Shopee</button></div>
+      <p id="makeError" class="error" role="alert"></p>
+      <div id="makeBar" class="bar" hidden>
+        <strong id="makeCount"></strong>
+        <button id="makeRun" class="main" data-icon="play" aria-label="Jalankan" data-tip="Buat video untuk produk yang dicentang. Jumlah kreditnya ditampilkan dulu.">Jalankan</button>
+        <span class="grow"></span>
+        <button id="makeAll" data-icon="check-square" aria-label="Pilih semua" data-tip="Centang semua produk yang sedang tampil.">Semua</button>
+        <button id="makeNone" data-icon="x" aria-label="Batal pilih" data-tip="Hapus semua centang.">Batal</button>
+      </div>
+      <ol id="makes" aria-label="Produk dari Rupa Studio"></ol>
     </div>
     <div id="postsPane" class="pane" role="tabpanel" aria-labelledby="tabPosts" hidden>
       <div id="postPlace" class="chips" role="group" aria-label="Saring platform"></div>
@@ -171,6 +199,65 @@
   <label id="fromLabel">Isi awal <select id="fromInput"></select></label>
   <p class="error" role="alert"></p>
   <div class="bar end"><button value="cancel" formnovalidate  data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan isian ini lalu tutup.">Simpan</button></div>
+</form></dialog>
+
+<dialog id="sureDialog"><form method="dialog">
+  <h2></h2>
+  <p id="sureText"></p>
+  <label id="sureFlowLabel">Buat videonya di akun Flow <select id="sureFlow"></select></label>
+  <label class="tickline" id="sureSwitchLabel"><input id="sureSwitch" type="checkbox"> <span>Pindah ke akun lain bila kreditnya habis</span></label>
+  <p class="hint" id="sureCredits"></p>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menjalankan.">Batal</button><button class="main" value="ok" data-icon="check"><span></span></button></div>
+</form></dialog>
+
+<dialog id="flowDialog"><form method="dialog">
+  <h2></h2>
+  <label>Nama akun <input id="flowName" spellcheck="false" placeholder="Misalnya Flow kedua"></label>
+  <p class="hint" id="flowHint">Setelah disimpan, jendela Chrome terpisah terbuka untuk login ke Google. Cukup sekali.</p>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan akun Flow ini.">Simpan</button></div>
+</form></dialog>
+
+<dialog id="reviewDialog"><form method="dialog">
+  <h2></h2>
+  <div id="reviewFrame"></div>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button type="button" id="reviewAgain" data-icon="arrows-clockwise" aria-label="Buat ulang gambar" data-tip="Minta gambar baru dari Rupa Studio. Tidak memakai kredit Flow.">Buat ulang</button><span class="grow"></span><button value="cancel" formnovalidate data-icon="x" aria-label="Nanti" data-tip="Tutup dan putuskan nanti.">Nanti</button><button class="main" value="ok" data-icon="check" aria-label="Setujui" data-tip="Lanjut membuat videonya di Flow dengan gambar ini."><span></span></button></div>
+</form></dialog>
+
+<dialog id="tuneDialog"><form method="dialog">
+  <h2></h2>
+  <label>Setelan gambar <select id="tunePreset"></select></label>
+  <label>Lagu <select id="tuneMusic"></select></label>
+  <label>Akun Flow <select id="tuneFlow"></select></label>
+  <p class="hint">Mengganti setelan membuat gambarnya dibuat ulang.</p>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Berlaku untuk produk ini saja.">Simpan</button></div>
+</form></dialog>
+
+<dialog id="setupDialog"><form method="dialog">
+  <h2>Setelan produksi</h2>
+  <div class="bar"><strong>Setelan gambar bawaan</strong><span class="grow"></span><button type="button" id="presetNew" data-icon="plus" aria-label="Ambil dari Studio" data-tip="Salin wajah, gaya, latar, dan pilihan dari satu hasil di Rupa Studio.">Ambil dari Studio</button></div>
+  <div id="presets"></div>
+  <div class="bar"><strong>Folder lagu</strong><span id="makeSongs" class="hint"></span><span class="grow"></span><button type="button" id="songsPick" data-icon="folder-open" aria-label="Pilih folder lagu" data-tip="Folder berisi MP3 yang durasinya sama dengan video.">Pilih</button></div>
+  <label>Lagu bawaan <select id="makeMusic"></select></label>
+  <label>Simpan video ke subfolder <select id="makeTarget"></select></label>
+  <label class="tickline"><input id="makeReview" type="checkbox"> <span>Periksa gambar dulu sebelum kredit Flow terpakai</span></label>
+  <label class="tickline"><input id="makeHidden" type="checkbox"> <span>Sembunyikan jendela Flow selama bekerja</span></label>
+  <p class="hint">Jendelanya muncul sendiri bila perlu login atau verifikasi. Bisa juga dilihat lewat Buka Flow.</p>
+  <label class="tickline"><input id="makeSwitch" type="checkbox"> <span>Pindah ke akun Flow lain bila kreditnya habis</span></label>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan setelan ini.">Simpan</button></div>
+</form></dialog>
+
+<dialog id="presetDialog"><form method="dialog">
+  <h2>Ambil setelan dari Rupa Studio</h2>
+  <p class="hint">Klik hasil yang wajah, gaya, dan latarnya ingin dipakai lagi. Produknya diganti otomatis.</p>
+  <div id="history"></div>
+  <label>Nama setelan <input id="presetName" spellcheck="false" placeholder="Misalnya Balkon pagi"></label>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan sebagai setelan.">Simpan</button></div>
 </form></dialog>
 
 <dialog id="postDialog"><form method="dialog">

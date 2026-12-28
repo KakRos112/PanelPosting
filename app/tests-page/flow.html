@@ -1,0 +1,168 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tiruan Google Flow</title>
+<!-- Meniru susunan halaman Flow: tulisan tombol memuat nama ikon, durasi memakai nomor urut, dan unduhan lewat menu. -->
+<style>
+  body { font: 14px sans-serif; margin: 20px; } button, a { margin: 4px; } .veil { position: fixed; inset: 0; background: #0006; } .box { position: fixed; top: 60px; left: 60px; background: #fff; padding: 20px; z-index: 2; }
+  flow-grid-tile-container { display: block; width: 200px; height: 120px; background: #ddd; } .more { visibility: hidden; } flow-grid-tile-container:hover .more { visibility: visible; } [role=textbox] { border: 1px solid; min-height: 40px; white-space: pre-wrap; }
+</style>
+<main></main>
+<script>
+const mode = new URLSearchParams(location.search).get('mode') ?? localStorage.mode ?? '';
+localStorage.mode = mode;
+const main = document.querySelector('main');
+const add = (parent, tag, text, props = {}) => {
+  const node = Object.assign(document.createElement(tag), { textContent: text }, props);
+  parent.append(node);
+  return node;
+};
+const layer = () => {
+  const veil = add(document.body, 'div', '', { className: 'veil' });
+  const box = add(document.body, 'div', '', { className: 'box' });
+  box.setAttribute('role', 'dialog');
+  return { box, close: () => (veil.remove(), box.remove()) };
+};
+const film = JSON.parse(localStorage.film ?? 'null');
+localStorage.clicks ??= 0;
+localStorage.credits ??= mode === 'poor' ? 20 : 1720;
+
+// Menu akun di kanan atas, tempat sisa kredit ditampilkan.
+if (mode !== 'login') {
+  const face = document.createElement('a');
+  Object.assign(face, { href: 'https://accounts.google.com/SignOutOptions?hl=id', textContent: 'A' });
+  document.body.prepend(face);
+  face.onclick = (event) => {
+    event.preventDefault();
+    const { box, close } = layer();
+    const panel = add(box, 'flow-account-panel', '');
+    add(panel, 'button', 'close').onclick = close;
+    setTimeout(() => {
+      add(panel, 'div', `${Number(localStorage.credits).toLocaleString('id-ID')} kredit Google Flow`, { className: 'credits-count' });
+      add(panel, 'div', 'Direset pada 12 Jan pukul 14.30');
+    }, 300);
+  };
+}
+
+function home() {
+  if (mode === 'login') return add(main, 'a', 'Masuk', { href: '#' });
+  add(main, 'button', 'grid_view Project').setAttribute('role', 'tab');
+  add(main, 'button', 'add Project baru').onclick = () => {
+    history.pushState(null, '', `/project/${crypto.randomUUID()}`);
+    setTimeout(project, 300);
+  };
+  if (mode === 'tour') {
+    const { box, close } = layer();
+    add(box, 'button', 'Skip').onclick = close;
+  }
+}
+
+function project() {
+  main.replaceChildren();
+  const set = { kind: 'image', way: 'Bahan', ratio: 'crop_16_9', size: '360p', count: 'x2', model: 'Veo 3.1 - Lite', step: 5 };
+  const cards = add(main, 'section', '');
+  const bar = add(main, 'div', '');
+  const start = add(bar, 'div', '', { className: 'frame-trigger' });
+  const chip = add(start, 'button', 'Awal', { className: 'empty-chip' });
+  const prompt = add(bar, 'div', '', { contentEditable: 'true' });
+  prompt.setAttribute('role', 'textbox');
+  const open = add(bar, 'button', '');
+  const go = add(bar, 'button', 'arrow_forward', { disabled: true });
+  const name = () => (open.textContent = set.kind === 'image' ? `Nano Banana ${set.ratio} ${set.count}` : `Video · ${set.size} · ${set.step + 3} dtk ${set.ratio} ${set.count}`);
+  name();
+  prompt.oninput = () => (go.disabled = !prompt.innerText.trim());
+
+  open.onclick = () => {
+    const { box, close } = layer();
+    const draw = () => {
+      name();
+      box.replaceChildren();
+      const radio = (key, value, text) => {
+        const b = add(box, 'button', text);
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', set[key] === value);
+        b.onclick = () => { set[key] = value; draw(); };
+      };
+      radio('kind', 'image', 'image Gambar');
+      radio('kind', 'video', 'videocam Video');
+      radio('ratio', 'crop_16_9', 'crop_16_9 16:9');
+      radio('ratio', 'crop_9_16', 'crop_9_16 9:16');
+      if (set.kind === 'video') {
+        radio('way', 'Frame', 'crop_free Frame');
+        radio('way', 'Bahan', 'chrome_extension Bahan');
+        radio('size', '360p', '360p');
+        radio('size', '720p', '720p');
+        add(box, 'button', `${set.model} arrow_drop_down`).onclick = () => {
+          for (const text of ['Omni 1.2 Flash', 'Veo 3.1 - Lite']) {
+            const b = add(box, 'button', text);
+            b.setAttribute('role', 'menuitem');
+            b.onclick = () => { set.model = text; draw(); };
+          }
+        };
+        const time = add(box, 'input', '', { type: 'range', min: 0, max: 12, value: set.step });
+        time.oninput = () => { set.step = Number(time.value); name(); cost(); };
+        const price = add(box, 'a', '');
+        const cost = () => (price.textContent = `${(set.step + 3) * 3 * Number(set.count[1]) * (mode === 'pricey' ? 2 : 1)} kredit`);
+        cost();
+      }
+      radio('count', 'x1', 'x1');
+      radio('count', 'x2', 'x2');
+    };
+    draw();
+    const key = (e) => { if (e.key === 'Escape') { close(); removeEventListener('keydown', key); } };
+    addEventListener('keydown', key);
+  };
+
+  chip.onclick = () => {
+    const { box, close } = layer();
+    add(box, 'button', 'upload Upload media').onclick = () => {
+      const input = document.createElement('input');
+      Object.assign(input, { type: 'file', multiple: true });
+      input.onchange = () => setTimeout(() => {
+        const pick = add(box, 'button', `image ${input.files[0].name}`);
+        pick.setAttribute('role', 'option');
+        pick.onclick = () => (add(box, 'button', 'Tambahkan ke perintah').onclick = () => {
+          close();
+          chip.replaceChildren(Object.assign(new Image(16, 16), { alt: 'Gambar bahan' }));
+        });
+      }, 400);
+      input.click();
+    };
+  };
+
+  const show = (from) => {
+    const card = add(cards, 'flow-grid-tile-container', '');
+    const inner = add(card, 'flow-video-tile', '');
+    const pending = add(inner, 'flow-pending-tile', '');
+    add(pending, 'span', '7%', { className: 'loading-percentage' });
+    setTimeout(() => {
+      pending.remove();
+      if (mode === 'fail') return add(inner, 'p', 'Gagal membuat video');
+      add(inner, 'img', '', { className: 'thumbnail', width: 80, height: 60, src: 'data:,x' });
+      const more = add(card, 'button', 'more_vert', { className: 'more', ariaHasPopup: 'menu' });
+      more.onclick = () => {
+        const { box, close } = layer();
+        const first = add(box, 'button', 'download Download');
+        first.setAttribute('role', 'menuitem');
+        first.onclick = () => {
+          for (const text of ['720p Ukuran asli', '1080p Resolusi ditingkatkan 10 kredit']) {
+            const b = add(box, 'button', text);
+            b.setAttribute('role', 'menuitem');
+            b.onclick = () => { close(); Object.assign(document.createElement('a'), { href: '/video.mp4', download: 'acak.mp4' }).click(); };
+          }
+        };
+      };
+    }, Math.max(0, from + 3000 - Date.now()));
+  };
+  go.onclick = () => {
+    localStorage.clicks = Number(localStorage.clicks) + 1;
+    localStorage.sent = prompt.innerText;
+    localStorage.credits = Number(localStorage.credits) - (set.step + 3) * 3;
+    if (mode === 'silent') return;
+    localStorage.film = JSON.stringify({ path: location.pathname, time: Date.now() });
+    prompt.replaceChildren();
+    show(Date.now());
+  };
+  if (film?.path === location.pathname) show(film.time);
+}
+setTimeout(location.pathname.startsWith('/project/') ? project : home, 400);
+</script>

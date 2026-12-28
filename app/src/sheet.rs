@@ -240,6 +240,11 @@ pub fn label(status: Status) -> &'static str {
     }
 }
 
+/// Tanggal setempat untuk nama folder, misalnya 30 Des.
+pub fn day_name(time: u64) -> String {
+    local(time).split(' ').take(2).collect::<Vec<_>>().join(" ")
+}
+
 /// Waktu setempat, misalnya 30 Des 2026 08.00.
 fn local(time: u64) -> String {
     use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};

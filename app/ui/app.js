@@ -1,4 +1,5 @@
 import { createMirror } from './mirror.js';
+import { createProduce } from './produce.js';
 
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -2130,10 +2131,12 @@ function showPosts() {
   $('posts').scrollTop = top;
 }
 
-const TABS = { content: ['tabContent', 'contentPane'], posts: ['tabPosts', 'postsPane'], screen: ['tabScreen', 'screenPane'] };
+const TABS = { content: ['tabContent', 'contentPane'], make: ['tabMake', 'makePane'], posts: ['tabPosts', 'postsPane'], screen: ['tabScreen', 'screenPane'] };
 let tab = 'content';
+const produce = createProduce({ el, icon, hint, notice, submit, menu, videosChanged: async () => { await loadVideos(); await sync(); } });
 function showTab(name) {
   tab = name;
+  produce.show(name === 'make');
   stopFilm();
   for (const [key, [button, pane]] of Object.entries(TABS)) {
     $(pane).hidden = key !== name;

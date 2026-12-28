@@ -36,6 +36,32 @@ pub fn running(dir: &Path) -> Option<u16> {
     (version["webSocketDebuggerUrl"].is_string() && version["webSocketDebuggerUrl"] == note["ws"]).then_some(port)
 }
 
+/// Matikan gelembung unduhan, yang tetap muncul di layar walau jendelanya disembunyikan. Hanya bisa selagi Chrome-nya tertutup.
+pub fn hush_downloads(dir: &Path) {
+    if running(dir).is_some() {
+        return;
+    }
+    let path = dir.join("Default").join("Preferences");
+    let mut all: Value = match std::fs::read(&path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(all) => all,
+            // Berkas yang tidak dikenali dibiarkan, supaya loginnya tidak ikut hilang.
+            Err(_) => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(_) => return,
+    };
+    if !all.is_object() || all["download_bubble"]["partial_view_enabled"] == json!(false) {
+        return;
+    }
+    if !all["download_bubble"].is_object() {
+        all["download_bubble"] = json!({});
+    }
+    all["download_bubble"]["partial_view_enabled"] = json!(false);
+    let temp = path.with_extension("panel");
+    let _ = std::fs::create_dir_all(dir.join("Default")).and_then(|_| std::fs::write(&temp, all.to_string())).and_then(|_| std::fs::rename(&temp, &path));
+}
+
 pub fn open(dir: &Path, extra: &[&str]) -> Result<u16, String> {
     if let Some(port) = running(dir) {
         return Ok(port);
@@ -75,6 +101,11 @@ pub fn browser(port: u16) -> Result<Cdp, String> {
 
 /// Tab kerja: tab Facebook bila ada, selain itu tab pertama.
 pub fn page(port: u16) -> Result<Cdp, String> {
+    tab(port, &["facebook.com/"])
+}
+
+/// Tab yang alamatnya memuat salah satu `wanted`, yang pertama didahulukan. Bila tidak ada, tab pertama.
+pub fn tab(port: u16, wanted: &[&str]) -> Result<Cdp, String> {
     let list = http("GET", &format!("http://127.0.0.1:{port}/json/list"))?;
     let pages: Vec<&Value> = list
         .as_array()
@@ -82,12 +113,33 @@ pub fn page(port: u16) -> Result<Cdp, String> {
         .flatten()
         .filter(|t| t["type"] == "page" && !t["url"].as_str().unwrap_or("").starts_with("devtools://"))
         .collect();
-    let found = pages.iter().find(|t| t["url"].as_str().unwrap_or("").contains("facebook.com/")).or(pages.first());
+    let found = wanted.iter().find_map(|w| pages.iter().find(|t| t["url"].as_str().unwrap_or("").contains(w))).or(pages.first());
     let target = match found {
         Some(target) => (*target).clone(),
         None => http("PUT", &format!("http://127.0.0.1:{port}/json/new?about:blank"))?,
     };
-    let mut cdp = Cdp::connect(target["webSocketDebuggerUrl"].as_str().ok_or("Tab ini sedang dipakai DevTools. Tutup DevTools dulu.")?)?;
+    watched(target["webSocketDebuggerUrl"].as_str().ok_or("Tab ini sedang dipakai DevTools. Tutup DevTools dulu.")?)
+}
+
+/// Tab baru di latar belakang, supaya halaman yang sedang dibuka pengguna tidak berpindah. Hasilnya juga ID untuk `close_tab`.
+pub fn aside(port: u16) -> Result<(Cdp, String), String> {
+    let made = browser(port)?.call("Target.createTarget", json!({ "url": "about:blank", "background": true }))?;
+    let id = made["targetId"].as_str().ok_or("Tab baru tidak bisa dibuka.")?.to_string();
+    match watched(&format!("ws://127.0.0.1:{port}/devtools/page/{id}")) {
+        Ok(cdp) => Ok((cdp, id)),
+        Err(e) => {
+            close_tab(port, &id);
+            Err(e)
+        }
+    }
+}
+
+pub fn close_tab(port: u16, id: &str) {
+    let _ = browser(port).and_then(|mut b| b.call("Target.closeTarget", json!({ "targetId": id })));
+}
+
+fn watched(url: &str) -> Result<Cdp, String> {
+    let mut cdp = Cdp::connect(url)?;
     for domain in ["Page.enable", "DOM.enable", "Runtime.enable"] {
         cdp.call(domain, json!({}))?;
     }

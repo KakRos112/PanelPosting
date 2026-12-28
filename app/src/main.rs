@@ -5,11 +5,13 @@ mod cdp;
 mod chrome;
 mod cookies;
 mod cover;
+mod flow;
 mod log;
 mod mirror;
 mod notify;
 mod phone;
 mod posting;
+mod produce;
 mod runner;
 mod rupa;
 mod screen;
@@ -59,6 +61,8 @@ struct App {
     wanted: Mutex<Option<u64>>,
     /// Alasan status belum bisa ditulis ke Excel, menurut ID sumber
     unwritten: Mutex<BTreeMap<String, String>>,
+    /// Tab Produksi, dengan antrean dan jendela Chrome-nya sendiri
+    studio: produce::Studio,
 }
 
 /// Tugas terakhir, dicatat supaya jendela yang dibuka lagi dari tray bisa menampilkannya.
@@ -1542,7 +1546,7 @@ fn main() {
             let mut log = Log::open(dir.join("log.jsonl"));
             log.adopt(&store.data.tasks.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>());
             let log = Mutex::new(log);
-            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())), unwritten: Default::default() });
+            app.manage(App { studio: produce::Studio::open(&dir), mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())), unwritten: Default::default() });
             notify::register(app.handle());
             view::tray(app)?;
             let handle = app.handle().clone();
@@ -1553,7 +1557,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_apps, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste, mirror_lock, mirror_volume,
-            open_chrome, close_chrome, import_cookies, videos, set_folder, pick_folder, select_source, save_source, delete_source, read_source, fill_source, set_source_time, set_source_content, open_source, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, posting_files, read_shot, view::compact, view::to_tray
+            open_chrome, close_chrome, import_cookies, videos, set_folder, pick_folder, select_source, save_source, delete_source, read_source, fill_source, set_source_time, set_source_content, open_source, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, posting_files, read_shot, view::compact, view::to_tray,
+            produce::produce_state, produce::produce_products, produce::produce_image, produce::produce_history, produce::produce_add_preset, produce::produce_delete_preset, produce::produce_options, produce::produce_choices, produce::produce_item, produce::produce_plan, produce::produce_start, produce::produce_act, produce::produce_stop, produce::produce_lock, produce::studio_on, produce::studio_start, produce::studio_open, produce::shopee_open, produce::produce_flow, produce::produce_credits, produce::produce_save_flow, produce::produce_select_flow, produce::produce_delete_flow
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")
