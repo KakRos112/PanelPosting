@@ -393,12 +393,14 @@ impl Phone<'_> {
             }
             "scroll" => {
                 let (w, h) = self.adb.display(self.serial)?;
-                let (up, far) = scroll(value);
+                let (up, fast, far) = scroll(value);
                 let (low, high) = (h * (100 + far) / 200, h * (100 - far) / 200);
                 let (from, to) = if up { (high, low) } else { (low, high) };
-                // Kecepatannya sama dan pelan untuk semua jarak, supaya layarnya tidak meluncur melewati jarak yang diminta.
-                self.shell(&format!("input swipe {x} {from} {x} {to} {}", far * 50, x = w / 2))?;
-                ok(format!("Digulir ke {} {far}% layar", if up { "atas" } else { "bawah" }))
+                // Biasa: pelan dan sama untuk semua jarak, supaya layarnya tidak meluncur melewati jarak yang diminta.
+                // Cepat: sentakan jari yang waktunya tetap, jadi layarnya meluncur dan makin jauh jaraknya makin kencang.
+                let time = if fast { 120 } else { far * 50 };
+                self.shell(&format!("input swipe {x} {from} {x} {to} {time}", x = w / 2))?;
+                ok(format!("Digulir {}ke {} {far}% layar", if fast { "cepat " } else { "" }, if up { "atas" } else { "bawah" }))
             }
             "delay" => {
                 let seconds: f64 = value.trim().replace(',', ".").parse().map_err(|_| "Isi jeda dengan angka detik.")?;
@@ -521,10 +523,12 @@ fn names(node: &Node) -> impl Iterator<Item = &str> {
     [node.text.as_str(), node.desc.as_str()].into_iter().filter(|t| !t.is_empty())
 }
 
-/// Isi Gulir, misalnya "bawah 15": apakah ke atas, dan jaraknya dalam persen tinggi layar. Tanpa angka berarti 40.
-fn scroll(value: &str) -> (bool, i32) {
+/// Isi Gulir, misalnya "bawah 15" atau "atas cepat 50": apakah ke atas, apakah cepat, dan jaraknya dalam persen tinggi layar.
+/// Tanpa angka berarti 40.
+fn scroll(value: &str) -> (bool, bool, i32) {
     let words = words(value);
-    (words.iter().any(|w| w == "atas"), words.iter().find_map(|w| w.parse().ok()).unwrap_or(40).clamp(5, 60))
+    let has = |word: &str| words.iter().any(|w| w == word);
+    (has("atas"), has("cepat"), words.iter().find_map(|w| w.parse().ok()).unwrap_or(40).clamp(5, 60))
 }
 
 fn point(text: &str, w: i32, h: i32) -> Option<(i32, i32)> {
@@ -813,8 +817,17 @@ mod tests {
     }
 
     #[test]
-    fn scroll_has_direction_and_distance() {
-        for (value, want) in [("bawah 15", (false, 15)), ("Atas 30", (true, 30)), ("bawah", (false, 40)), ("", (false, 40)), ("bawah 1", (false, 5)), ("atas 100", (true, 60))] {
+    fn scroll_has_direction_speed_and_distance() {
+        for (value, want) in [
+            ("bawah 15", (false, false, 15)),
+            ("Atas 30", (true, false, 30)),
+            ("bawah", (false, false, 40)),
+            ("", (false, false, 40)),
+            ("bawah 1", (false, false, 5)),
+            ("atas 100", (true, false, 60)),
+            ("bawah cepat 50", (false, true, 50)),
+            ("Atas cepat", (true, true, 40)),
+        ] {
             assert_eq!(scroll(value), want, "{value}");
         }
     }

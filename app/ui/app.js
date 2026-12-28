@@ -67,7 +67,7 @@ const PHONE_ABOUT = {
   type: 'Mengganti isi kolom dengan teks. Bisa memakai variabel seperti {{caption}}. Tanpa sasaran, teks masuk ke kolom yang sedang aktif.',
   product: 'Membuka produk di hasil pencarian satu per satu sampai namanya cocok, lalu berhenti di halaman namanya.',
   key: 'Enter, Tutup keyboard, Kembali, atau Beranda.',
-  scroll: 'Menggeser layar HP sekali, ke bawah atau ke atas, sejauh yang kamu tentukan.',
+  scroll: 'Menggeser layar HP sekali, ke bawah atau ke atas, sejauh yang kamu tentukan. Yang cepat meluncur seperti sentakan jari, cocok untuk pindah video.',
   delay: 'Diam selama beberapa detik, berapa pun cepatnya HP. Kalau yang ditunggu punya teks atau tombol, Tunggu muncul lebih pasti.',
   if: 'Langkah di bawahnya sampai Akhir bagian hanya dijalankan bila sasarannya muncul. Cocok untuk popup yang kadang ada. Publikasikan tidak boleh di dalamnya.',
   endif: 'Penutup untuk Bila muncul. Langkah setelah ini selalu dijalankan.',
@@ -2151,22 +2151,23 @@ function drawEditor() {
     }
   }
   if (step.action === 'scroll') {
-    // Disimpan sebagai "bawah 15". Langkah lama tanpa angka berarti 40.
-    let up = /atas/i.test(step.value);
+    // Disimpan sebagai "bawah 15" atau "bawah cepat 15". Langkah lama tanpa angka berarti 40.
+    const WAYS = { bawah: 'Ke bawah', atas: 'Ke atas', 'bawah cepat': 'Ke bawah (cepat)', 'atas cepat': 'Ke atas (cepat)' };
+    let way = `${/atas/i.test(step.value) ? 'atas' : 'bawah'}${/cepat/i.test(step.value) ? ' cepat' : ''}`;
     let far = Math.min(60, Math.max(5, Number(step.value.match(/\d+/)?.[0] ?? 40)));
-    const store = () => save('value', `${up ? 'atas' : 'bawah'} ${far}`);
+    const store = () => save('value', `${way} ${far}`);
     parts.push(el('div', { className: 'pair' },
       el('label', {}, 'Arah', el('select', { onchange: (e) => {
-        up = e.target.value === 'atas';
+        way = e.target.value;
         store();
-      } }, el('option', { value: 'bawah', textContent: 'Ke bawah', selected: !up }), el('option', { value: 'atas', textContent: 'Ke atas', selected: up }))),
+      } }, ...Object.entries(WAYS).map(([value, name]) => el('option', { value, textContent: name, selected: value === way })))),
       el('label', {}, 'Seberapa jauh (% tinggi layar)', el('input', { type: 'number', min: 5, max: 60, step: 5, value: far, oninput: (e) => {
         const next = Math.round(Number(e.target.value));
         if (next < 5 || next > 60) return;
         far = next;
         store();
       }, onblur: (e) => (e.target.value = far) }))),
-    el('p', { className: 'hint', textContent: '5 sampai 60. Misalnya 10 untuk sedikit, 50 untuk setengah layar.' }));
+    el('p', { className: 'hint', textContent: '5 sampai 60. Misalnya 10 untuk sedikit, 50 untuk setengah layar. Yang cepat meluncur lebih jauh dari angkanya; di TikTok atau Reels biasanya pindah satu video.' }));
   }
   if (step.action === 'window') {
     parts.push(choice('Jendela', 'value', { Sembunyikan: 'Sembunyikan', Tampilkan: 'Tampilkan' }),
