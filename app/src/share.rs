@@ -7,7 +7,7 @@ use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH};
+use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
 
 const FORMAT: &str = "panel-posting-tugas";
 const VERSION: u32 = 1;
@@ -83,16 +83,36 @@ pub fn file_name(name: &str) -> String {
 /// Jendela Simpan milik Windows. `None` bila dibatalkan.
 pub fn ask_path(owner: isize, name: &str) -> Result<Option<PathBuf>, String> {
     let name = HSTRING::from(name);
+    ask(owner, move |owner| unsafe { dialog(owner, &name) })
+}
+
+/// Jendela pilih folder milik Windows. `None` bila dibatalkan.
+pub fn ask_folder(owner: isize) -> Result<Option<PathBuf>, String> {
+    ask(owner, |owner| unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        match dialog.Show(Some(owner)) {
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+            shown => shown?,
+        }
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let text = path.to_string();
+        CoTaskMemFree(Some(path.0 as _));
+        Ok(Some(PathBuf::from(text?)))
+    })
+}
+
+fn ask(owner: isize, show: impl FnOnce(HWND) -> windows::core::Result<Option<PathBuf>> + Send + 'static) -> Result<Option<PathBuf>, String> {
     // Utas sendiri, karena jendela ini perlu mode COM-nya sendiri.
     std::thread::spawn(move || unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        let made = dialog(HWND(owner as _), &name);
+        let made = show(HWND(owner as _));
         CoUninitialize();
         made
     })
     .join()
-    .map_err(|_| "Jendela Simpan tidak bisa dibuka.")?
-    .map_err(|e: windows::core::Error| format!("Jendela Simpan tidak bisa dibuka: {}", e.message()))
+    .map_err(|_| "Jendela file tidak bisa dibuka.")?
+    .map_err(|e: windows::core::Error| format!("Jendela file tidak bisa dibuka: {}", e.message()))
 }
 
 unsafe fn dialog(owner: HWND, name: &HSTRING) -> windows::core::Result<Option<PathBuf>> {

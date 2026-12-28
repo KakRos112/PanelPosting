@@ -173,12 +173,12 @@ pub fn add(data: &mut Data, new: New, now: u64) -> Result<(), String> {
         }
         accounts.push(account);
     }
-    let pattern = template::choices(&data.draft.button);
     let before = data.postings.len();
     for (at, video) in new.videos.iter().enumerate() {
         if fixed {
             time = new.times[at];
         }
+        let pattern = template::choices(&data.button(video));
         let start = data.postings.len();
         for (target, account) in new.targets.iter().zip(&accounts) {
             let twice = data.postings.iter().any(|p| p.video == *video && p.account == account.id && !matches!(p.status, Failed | Missed));
@@ -323,6 +323,21 @@ mod tests {
         data.draft.button = "A|B|C".into();
         data.contents.insert(video.into(), Content { caption: "isi".into(), ..Default::default() });
         data
+    }
+
+    #[test]
+    fn button_text_from_excel_wins_over_the_shared_one() {
+        let dir = std::env::temp_dir().join(format!("panel-tombol-{}", id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [own, shared] = ["a.mp4", "b.mp4"].map(|n| dir.join(n).display().to_string());
+        let mut d = data(&shared);
+        d.draft.button = "Umum".into();
+        d.sheets.insert(crate::rupa::key(&own), Content { caption: "isi".into(), own_button: "Pesan terpal|Pesan terpal".into(), ..Default::default() });
+        [&own, &shared].iter().for_each(|v| std::fs::write(v, "").unwrap());
+        let made = add(&mut d, new(&[&own, &shared], false), NOW);
+        std::fs::remove_dir_all(&dir).unwrap();
+        made.unwrap();
+        assert_eq!(d.postings.iter().map(|p| p.button.as_str()).collect::<Vec<_>>(), ["Pesan terpal", "Umum"]);
     }
 
     fn new(videos: &[&str], again: bool) -> New {

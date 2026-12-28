@@ -37,6 +37,35 @@ Perlu Windows 10/11, Google Chrome, [Rust](https://rustup.rs), dan Node.js (hany
 - Isian detik (Jeda dan Batas menunggu): panah atas/bawah mengubah 0.1 detik, dengan Shift 1 detik.
 - **Pemisah** hanya penanda kelompok dan tidak dijalankan.
 
+## Konten dari Excel
+
+Untuk bisnis yang videonya tidak dibuat di Rupa Studio. Hanya untuk akun Facebook di Chrome.
+
+1. Di tab **Konten**, klik tombol plus di samping **Sumber**. Isi nama bisnis, folder video, fanspage tujuan, dan tugasnya. Satu folder, satu Excel, satu fanspage.
+2. Panel membuat `jadwal.xlsx` di folder itu dengan nama videonya sudah terisi. Klik **Buka Excel**, isi, lalu simpan.
+3. Kembali ke panel. Tabelnya dibaca ulang saat panel diklik, atau tiap 30 detik. Centang barisnya dengan mengklik kotaknya atau nama videonya, atau tahan dan seret mouse untuk beberapa sekaligus, lalu klik **Jadwalkan**. Yang belum siap dilewati dan disebutkan alasannya.
+
+| Kolom | Isi |
+| --- | --- |
+| `video` | Nama file di folder itu, atau `subfolder\nama.mp4` |
+| `caption` | Wajib. Alt+Enter untuk baris baru |
+| `hashtag`, `link` | Boleh kosong |
+| `teks_tombol` | Boleh kosong, berarti memakai teks tombol di panel. Pilihan acak dipisah dengan garis tegak. Terpakai bila tugasnya punya langkah berisi `{{teks_tombol}}` |
+| `tanggal`, `jam` | Misalnya 30/12/2026 dan 08:00. Jam kosong memakai jam template yang kosong berikutnya, di tanggal itu bila tanggalnya diisi |
+| `status`, `keterangan` | Diisi panel |
+
+- Jendela **Posting sekarang** dan **Jadwalkan** menampilkan tugas yang dipakai. Menggantinya di sana hanya berlaku untuk posting itu; tugas tetapnya diatur di **Ubah sumber**.
+- Tidak ada yang terjadwal sebelum kamu klik **Jadwalkan**. Isi dikunci saat itu; bila Excel diubah sesudahnya, barisnya ditandai "berbeda dengan Excel".
+- Caption, link, dan hashtag juga bisa diketik di kolom kiri setelah barisnya diklik. Tersimpan ke Excel sedetik setelah berhenti mengetik. Bila Excel-nya sedang terbuka, ketikannya ditahan dan ditulis setelah ditutup.
+- Klik judul **Jam terbit** untuk mengurutkan dari yang paling awal, sekali lagi untuk membalik, dan sekali lagi untuk kembali ke urutan Excel. Yang belum punya jam selalu di bawah. Excel-nya tidak ikut diurutkan.
+- Klik kolom **Jam terbit** di tabel untuk mengubah tanggal dan jam tanpa membuka Excel; hasilnya tersimpan ke Excel. Video yang sudah terjadwal ikut pindah jadwalnya. Excel-nya harus ditutup dulu.
+- Tombol kotak-kotak di samping **Muat ulang** mengganti daftar menjadi kotak bergambar besar seperti galeri Rupa Studio, dan sebaliknya. Pilihannya diingat.
+- Status ditulis dalam beberapa detik. Selama filenya terbuka di Excel, panel menunggu sampai ditutup.
+- Baris berstatus Terposting atau Perlu dicek tidak bisa dicentang, juga setelah catatannya dihapus dari panel. Kosongkan sel statusnya untuk memposting lagi.
+- Excel yang dibuat sebelum ada `teks_tombol` tetap terbaca. Untuk memakainya, tulis `teks_tombol` di baris pertama kolom kosong.
+- Kolom tambahan dan urutan kolom bebas. Hanya lembar pertama yang dibaca, dan harus `.xlsx`.
+- `app/src/sheet.rs` membaca dan menulis Excel-nya.
+
 ## Tanpa jendela Chrome
 
 Ikon mata di samping Jalankan menyembunyikan jendela Chrome, juga saat tugas sedang berjalan. Ini bukan mode headless: jendelanya

@@ -27,6 +27,18 @@ pub struct Draft {
     old: Content,
 }
 
+/// Konten satu bisnis dari folder berisi video dan `jadwal.xlsx`.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct Source {
+    pub id: String,
+    pub name: String,
+    pub folder: String,
+    /// Fanspage tujuan dan tugasnya
+    pub account: String,
+    pub task: String,
+}
+
 /// Isi posting satu video.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default)]
@@ -36,6 +48,8 @@ pub struct Content {
     pub hashtag: String,
     /// Kata kunci pencarian produk di TikTok. Kosong berarti diambil dari judulnya.
     pub keyword: String,
+    /// Teks tombol khusus video ini dari Excel. Kosong berarti memakai teks yang berlaku untuk semua video.
+    pub own_button: String,
 }
 
 /// Daftar langkah yang disimpan dengan nama.
@@ -85,6 +99,11 @@ pub struct Data {
     /// Salinan terakhir dari Rupa Studio menurut `rupa::key`, supaya tetap ada saat servernya mati.
     pub rupa: BTreeMap<String, crate::rupa::Product>,
     pub folder: String,
+    pub sources: Vec<Source>,
+    /// Sumber yang sedang dibuka di tab Konten. Kosong berarti Rupa Studio.
+    pub source: String,
+    /// Salinan terakhir isi Excel menurut `rupa::key`. Didahulukan dari isi lain.
+    pub sheets: BTreeMap<String, Content>,
     /// Jalankan tugas dengan jendela Chrome tersembunyi.
     pub hidden: bool,
     pub postings: Vec<crate::posting::Posting>,
@@ -270,8 +289,16 @@ impl Data {
     }
 
     pub fn content(&self, video: &str) -> Content {
+        if let Some(content) = self.sheets.get(&crate::rupa::key(video)) {
+            return content.clone();
+        }
         let from = || self.rupa.get(&crate::rupa::key(video)).map(|p| p.content.clone());
         self.contents.get(video).cloned().or_else(from).unwrap_or_default()
+    }
+
+    /// Pola teks tombol untuk satu video.
+    pub fn button(&self, video: &str) -> String {
+        Some(self.content(video).own_button).filter(|b| !b.trim().is_empty()).unwrap_or_else(|| self.draft.button.clone())
     }
 
     /// Simpan perubahan di panel. Isi yang sama dengan Rupa Studio tidak disimpan, supaya tetap mengikuti sumbernya.
@@ -412,6 +439,9 @@ mod tests {
         data.set_content("D:\\V.mp4".into(), text("rupa baru"));
         assert!(data.contents.is_empty());
         assert_eq!(data.content("d:\\v.mp4").caption, "rupa baru");
+        data.set_content("D:\\V.mp4".into(), text("panel"));
+        data.sheets.insert(crate::rupa::key("D:\\V.mp4"), text("excel"));
+        assert_eq!(data.content("d:\\v.mp4").caption, "excel", "isi Excel didahulukan");
     }
 
     #[test]

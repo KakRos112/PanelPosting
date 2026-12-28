@@ -14,6 +14,7 @@ mod runner;
 mod rupa;
 mod screen;
 mod share;
+mod sheet;
 mod store;
 mod template;
 #[cfg(test)]
@@ -27,12 +28,12 @@ use runner::{Done, Driver, Published, Runner};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use mirror::Mirror;
-use store::{Account, Content, Data, Step, Store, Task};
+use store::{Account, Content, Data, Source, Step, Store, Task};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
@@ -56,6 +57,8 @@ struct App {
     in_tray: AtomicBool,
     /// Ringkasan yang diminta lewat klik notifikasi, sampai diambil tampilan
     wanted: Mutex<Option<u64>>,
+    /// Alasan status belum bisa ditulis ke Excel, menurut ID sumber
+    unwritten: Mutex<BTreeMap<String, String>>,
 }
 
 /// Tugas terakhir, dicatat supaya jendela yang dibuka lagi dari tray bisa menampilkannya.
@@ -350,8 +353,7 @@ fn open_profile(app: Shared, id: String) -> Result<(), String> {
     if !dir.is_dir() {
         return Err("Foldernya belum ada. Buka Chrome akun ini dulu.".into());
     }
-    let windows = std::env::var_os("WINDIR").ok_or("Folder Windows tidak ditemukan.")?;
-    std::process::Command::new(PathBuf::from(windows).join("explorer.exe")).arg(dir).spawn().map(|_| ()).map_err(|e| format!("Folder tidak bisa dibuka: {e}"))
+    explore(&dir)
 }
 
 #[tauri::command(async)]
@@ -585,15 +587,22 @@ struct Video {
     time: u64,
 }
 
-/// Video di folder konten dan subfoldernya, terbaru dulu.
-#[tauri::command(async)]
-fn videos(app: Shared) -> Result<Vec<Video>, String> {
-    let root = PathBuf::from(app.data().folder);
-    let read = |dir: &PathBuf| std::fs::read_dir(dir).map(|list| list.flatten().map(|e| e.path()).collect::<Vec<_>>());
-    let mut files = read(&root).map_err(|_| format!("Folder {} tidak bisa dibuka.", root.display()))?;
+/// File video di satu folder dan subfoldernya.
+fn video_files(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let read = |dir: &Path| std::fs::read_dir(dir).map(|list| list.flatten().map(|e| e.path()).collect::<Vec<_>>());
+    let mut files = read(root).map_err(|_| format!("Folder {} tidak bisa dibuka.", root.display()))?;
     let inner: Vec<PathBuf> = files.iter().filter(|p| p.is_dir()).filter_map(|p| read(p).ok()).flatten().collect();
     files.extend(inner);
     files.retain(|p| p.is_file() && p.extension().is_some_and(|e| ["mp4", "mov", "m4v", "webm"].contains(&e.to_string_lossy().to_lowercase().as_str())));
+    Ok(files)
+}
+
+/// Video di folder konten atau folder sumber Excel, terbaru dulu.
+#[tauri::command(async)]
+fn videos(app: Shared, source: String) -> Result<Vec<Video>, String> {
+    let data = app.data();
+    let root = PathBuf::from(if source.is_empty() { data.folder } else { find_source(&data, &source)?.folder });
+    let files = video_files(&root)?;
     let text = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
     let mut list: Vec<Video> = files
         .iter()
@@ -626,16 +635,198 @@ fn posting_video(handle: tauri::AppHandle, app: Shared, id: String) -> Result<St
 
 #[tauri::command(async)]
 fn set_folder(handle: tauri::AppHandle, app: Shared, folder: String) -> Result<Data, String> {
-    let folder = folder.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
-    let path = PathBuf::from(&folder);
-    if !path.is_absolute() || !path.is_dir() || path.parent().is_none() {
-        return Err("Folder tidak ditemukan. Tulis lokasi lengkap, misalnya D:\\Konten\\Siap Posting.".into());
-    }
+    let folder = clean_folder(&folder)?;
     allow_folder(&handle, &folder)?;
     app.change(|d| {
         d.folder = folder;
         Ok(())
     })
+}
+
+fn clean_folder(folder: &str) -> Result<String, String> {
+    let folder = folder.trim().trim_matches('"').trim_end_matches(['\\', '/']).replace('/', "\\");
+    let path = PathBuf::from(&folder);
+    if !path.is_absolute() || !path.is_dir() || path.parent().is_none() {
+        return Err("Folder tidak ditemukan. Tulis lokasi lengkap, misalnya D:\\Konten\\Siap Posting.".into());
+    }
+    Ok(folder)
+}
+
+// ---------- Sumber Excel ----------
+fn find_source(data: &Data, id: &str) -> Result<Source, String> {
+    data.sources.iter().find(|s| s.id == id).cloned().ok_or_else(|| "Sumber tidak ditemukan.".into())
+}
+
+#[tauri::command(async)]
+fn pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    Ok(share::ask_folder(owner)?.map(|p| p.display().to_string()))
+}
+
+/// Buka satu sumber di tab Konten; kosong berarti Rupa Studio.
+#[tauri::command(async)]
+fn select_source(app: Shared, id: String) -> Result<Data, String> {
+    app.change(|d| {
+        if !id.is_empty() {
+            find_source(d, &id)?;
+        }
+        d.source = id;
+        Ok(())
+    })
+}
+
+/// Simpan sumber; ID kosong berarti baru. `jadwal.xlsx` dibuat bila belum ada, dan yang sudah ada tidak diubah.
+#[tauri::command(async)]
+fn save_source(handle: AppHandle, app: Shared, mut source: Source) -> Result<Data, String> {
+    source.name = source.name.trim().into();
+    if source.name.is_empty() {
+        return Err("Isi nama bisnisnya.".into());
+    }
+    source.folder = clean_folder(&source.folder)?;
+    let mut data = app.data();
+    if data.sources.iter().any(|s| s.id != source.id && rupa::key(&s.folder) == rupa::key(&source.folder)) {
+        return Err("Folder ini sudah dipakai sumber lain.".into());
+    }
+    let account = data.accounts.iter().find(|a| a.id == source.account && a.kind.is_empty()).cloned().ok_or("Pilih fanspage tujuannya.")?;
+    if data.task(&source.task)?.kind != account.kind {
+        return Err("Pilih tugas untuk Facebook.".into());
+    }
+    if !sheet::file(&source.folder).exists() {
+        sheet::fill(&source.folder, &video_files(Path::new(&source.folder))?)?;
+    }
+    allow_folder(&handle, &source.folder)?;
+    app.change(|d| {
+        if source.id.is_empty() {
+            source.id = store::id();
+            d.sources.push(source.clone());
+        } else {
+            *d.sources.iter_mut().find(|s| s.id == source.id).ok_or("Sumber tidak ditemukan.")? = source.clone();
+        }
+        d.source = source.id.clone();
+        forget_sheets(d);
+        Ok(())
+    })
+}
+
+/// Lepaskan sumber dari panel. Folder, video, Excel, dan jadwal yang sudah dibuat tidak dihapus.
+#[tauri::command(async)]
+fn delete_source(app: Shared, id: String) -> Result<Data, String> {
+    app.change(|d| {
+        d.sources.retain(|s| s.id != id);
+        if d.source == id {
+            d.source.clear();
+        }
+        forget_sheets(d);
+        Ok(())
+    })
+}
+
+/// Buang salinan isi Excel dari folder yang bukan sumber lagi.
+fn forget_sheets(d: &mut Data) {
+    let roots: Vec<PathBuf> = d.sources.iter().map(|s| rupa::key(&s.folder).into()).collect();
+    d.sheets.retain(|video, _| roots.iter().any(|root| Path::new(video).starts_with(root)));
+}
+
+#[derive(Serialize)]
+struct Sheet {
+    rows: Vec<sheet::Row>,
+    /// Banyaknya video di folder yang belum ada di Excel
+    fresh: usize,
+    /// Alasan status belum tertulis ke Excel, kosong bila sudah
+    unwritten: String,
+    contents: BTreeMap<String, Content>,
+}
+
+/// Baca ulang Excel satu sumber. Isinya disimpan supaya posting yang dibuat sesudah ini sama dengan yang tampil.
+#[tauri::command(async)]
+fn read_source(app: Shared, id: String) -> Result<Sheet, String> {
+    let source = find_source(&app.data(), &id)?;
+    let files = video_files(Path::new(&source.folder))?;
+    let rows = sheet::read(&source.folder, &files)?;
+    let fresh = sheet::missing(&source.folder, &files, &rows).len();
+    let found: BTreeMap<String, Content> = rows.iter().filter(|r| !r.path.is_empty()).map(|r| (rupa::key(&r.path), r.content.clone())).collect();
+    let next = |d: &Data| {
+        let root = PathBuf::from(rupa::key(&source.folder));
+        let mut next = d.sheets.clone();
+        next.retain(|video, _| !Path::new(video).starts_with(&root));
+        next.extend(found.clone());
+        next
+    };
+    let mut data = app.data();
+    if next(&data) != data.sheets {
+        data = app.change(|d| {
+            d.sheets = next(d);
+            Ok(())
+        })?;
+    }
+    let unwritten = app.unwritten.lock().unwrap().get(&id).cloned().unwrap_or_default();
+    Ok(Sheet { rows, fresh, unwritten, contents: data.sheets })
+}
+
+/// Tambahkan baris untuk video yang belum ada di Excel.
+#[tauri::command(async)]
+fn fill_source(app: Shared, id: String) -> Result<usize, String> {
+    let source = find_source(&app.data(), &id)?;
+    let made = sheet::fill(&source.folder, &video_files(Path::new(&source.folder))?);
+    made.map_err(|e| if e == sheet::BUSY { format!("{e} Simpan dan tutup dulu, lalu coba lagi.") } else { e })
+}
+
+/// Simpan isi yang diketik di panel ke Excel.
+#[tauri::command(async)]
+fn set_source_content(app: Shared, id: String, line: u32, name: String, values: BTreeMap<String, String>) -> Result<(), String> {
+    sheet::set_content(&find_source(&app.data(), &id)?.folder, line, &name, &values)
+}
+
+/// Simpan tanggal dan jam satu baris ke Excel.
+#[tauri::command(async)]
+fn set_source_time(app: Shared, id: String, line: u32, name: String, day: String, clock: String) -> Result<(), String> {
+    let source = find_source(&app.data(), &id)?;
+    let done = sheet::set_time(&source.folder, line, &name, &day, &clock);
+    done.map_err(|e| if e == sheet::BUSY { format!("{e} Simpan dan tutup dulu, lalu coba lagi.") } else { e })
+}
+
+/// Buka Excel satu sumber, atau foldernya.
+#[tauri::command(async)]
+fn open_source(app: Shared, id: String, folder: bool) -> Result<(), String> {
+    let source = find_source(&app.data(), &id)?;
+    let path = if folder { PathBuf::from(&source.folder) } else { sheet::file(&source.folder) };
+    if !path.exists() {
+        return Err(format!("{} tidak ditemukan.", path.display()));
+    }
+    explore(&path)
+}
+
+fn explore(path: &Path) -> Result<(), String> {
+    let windows = std::env::var_os("WINDIR").ok_or("Folder Windows tidak ditemukan.")?;
+    std::process::Command::new(PathBuf::from(windows).join("explorer.exe")).arg(path).spawn().map(|_| ()).map_err(|e| format!("{} tidak bisa dibuka: {e}", path.display()))
+}
+
+/// Tulis status posting ke Excel tiap sumber, di utas sendiri supaya jadwal tidak menunggu. Selama Excel terbuka, dicoba lagi.
+fn write_sheets(handle: AppHandle) {
+    let app = handle.state::<App>();
+    let mut written = BTreeMap::new();
+    loop {
+        let data = app.data();
+        for source in &data.sources {
+            let results = sheet::results(&data.postings, &source.account);
+            let stamp = std::fs::metadata(sheet::file(&source.folder)).and_then(|m| m.modified()).ok();
+            let now = (source.folder.clone(), stamp, results.clone());
+            if written.get(&source.id) == Some(&now) {
+                continue;
+            }
+            let done = video_files(Path::new(&source.folder)).and_then(|files| sheet::write(&source.folder, &files, &results));
+            let text = done.as_ref().err().cloned().unwrap_or_default();
+            // File yang baru ditulis diperiksa sekali lagi di putaran berikutnya.
+            if done == Ok(false) {
+                written.insert(source.id.clone(), now);
+            }
+            let before = app.unwritten.lock().unwrap().insert(source.id.clone(), text.clone()).unwrap_or_default();
+            if before != text {
+                let _ = handle.emit("sheet", &source.id);
+            }
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
 }
 
 /// Contoh teks tombol dari pola, tanpa mencatatnya sebagai terpakai.
@@ -734,7 +925,7 @@ fn run(handle: AppHandle, app: Shared, from: usize, only: bool) -> Result<String
     let one = app.busy()?;
     let (account, mut data) = (app.account()?, app.data());
     let used = data.used.get(&account.id).cloned().unwrap_or_default();
-    let button = template::fill(&template::choices(&data.draft.button), &template::Vars::new(), &used)?;
+    let button = template::fill(&template::choices(&data.button(&data.draft.video)), &template::Vars::new(), &used)?;
     let id = data.task.clone();
     let task = data.task(&id)?.clone();
     let (content, title) = (data.content(&data.draft.video), data.title(&data.draft.video));
@@ -993,7 +1184,7 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
             Ok(Done::Ok(text)) => {
                 if work.posting.is_none() && step.action == "type" && step.value.contains("teks_tombol") {
                     app.change(|d| {
-                        if template::has_choice(&template::choices(&d.draft.button)) {
+                        if template::has_choice(&template::choices(&d.button(&work.video))) {
                             let list = d.used.entry(account.id.clone()).or_default();
                             list.retain(|t| t != button);
                             list.push(button.clone());
@@ -1313,20 +1504,24 @@ fn main() {
             let dir = data_dir()?;
             let store = Store::open(dir.clone())?;
             // Folder yang sedang tidak ada (misalnya drive dilepas) tidak boleh menghalangi aplikasi terbuka.
-            let _ = allow_folder(app.handle(), &store.data.folder);
+            for folder in store.data.sources.iter().map(|s| &s.folder).chain([&store.data.folder]) {
+                let _ = allow_folder(app.handle(), folder);
+            }
             let mut log = Log::open(dir.join("log.jsonl"));
             log.adopt(&store.data.tasks.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>());
             let log = Mutex::new(log);
-            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())) });
+            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())), unwritten: Default::default() });
             notify::register(app.handle());
             view::tray(app)?;
             let handle = app.handle().clone();
             std::thread::spawn(move || schedule(handle));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || write_sheets(handle));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_apps, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste, mirror_lock, mirror_volume,
-            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
+            open_chrome, close_chrome, import_cookies, videos, set_folder, pick_folder, select_source, save_source, delete_source, read_source, fill_source, set_source_time, set_source_content, open_source, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")

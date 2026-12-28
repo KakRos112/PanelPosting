@@ -348,6 +348,76 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--blue); outline-off
 #posts .acts { display: flex; gap: 4px; }
 #posts .acts button { padding: 6px; }
 #posts .empty { display: block; padding: 16px; color: var(--dim); }
+
+/* Isi Excel di tab Konten */
+#sourceBar label { margin: 0; }
+#sheet { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font-size: 13px; line-height: 19px; container-type: inline-size; }
+#sheet li { display: grid; grid-template-columns: 19px 34px minmax(90px, 1fr) minmax(90px, 1.5fr) 108px minmax(110px, 1fr); gap: 2px 10px; align-items: center; min-height: 63px; padding: 5px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+#sheet .head { position: sticky; top: 0; z-index: 1; min-height: 0; background: var(--bg); color: var(--dim); cursor: default; }
+#sheet .head span:first-child { grid-column: 1 / 4; }
+#sheet { user-select: none; }
+#sheet img { -webkit-user-drag: none; }
+#sheet li[data-path]:hover { background: color-mix(in srgb, var(--text) 6%, var(--card)); }
+#sheet li:has(.tick:checked), #sheet li:has(.tick:checked):hover { background: color-mix(in srgb, var(--blue) 7%, var(--card)); }
+/* Baris yang dibuka di kolom kiri: warna lembut dan nama biru, tanpa bingkai. */
+#sheet li.on, #sheet li.on:hover { background: color-mix(in srgb, var(--blue) 13%, var(--card)); }
+#sheet li.on .pick { color: var(--blue); font-weight: 600; }
+#sheet li { transition: background-color .12s; }
+#product.warn { color: var(--amber); }
+.status.bad { color: var(--red); }
+#sheet .pick { padding: 0; white-space: normal; }
+#sheet .head .state { font-weight: 400; }
+#sheet .sort { justify-self: start; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font-size: 13px; }
+#sheet .sort:hover, #sheet .sort.up, #sheet .sort.down { color: var(--blue); }
+#sheet .sort .icon { width: 13px; height: 13px; }
+#sheet .sort.up .icon { transform: rotate(180deg); }
+#sheet .when { width: 100%; white-space: normal; padding: 4px 6px; border: 1px solid transparent; background: none; text-align: left; font-size: 13px; line-height: 19px; margin-left: -7px; }
+#sheet .when:not(:disabled):hover { border-color: var(--line); background: var(--bg); }
+#sheet .when:disabled { opacity: 1; }
+#sheet .cell { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+#sheet .thumb { width: 34px; height: 52px; border-radius: 4px; background: #15181d; object-fit: cover; }
+#sheet .tick:disabled { opacity: .3; cursor: default; }
+#sheet .state { font-weight: 600; }
+#sheet .blue { color: var(--blue); }
+#sheet .green { color: var(--green); }
+#sheet .red { color: var(--red); }
+#sheet .amber { color: var(--amber); }
+#sheet .dim { color: var(--dim); }
+#sheet .empty { display: block; min-height: 0; padding: 16px; color: var(--dim); cursor: default; }
+@container (max-width: 560px) {
+  #sheet li { grid-template-columns: 19px 34px minmax(0, 1fr) 100px; }
+  #sheet .tick, #sheet .film-open { grid-row: 1 / 4; }
+  #sheet .words, #sheet .state { grid-column: 3 / -1; }
+  #sheet .words { -webkit-line-clamp: 1; }
+  #sheet .head { display: flex; justify-content: space-between; }
+  #sheet .head .words, #sheet .head .state { display: none; }
+}
+/* Tampilan kotak: isi yang sama, disusun seperti galeri Rupa Studio. */
+#sheet.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(110px, (100% - 50px) / 6), 1fr)); gap: 10px; align-content: start; grid-auto-rows: max-content; border: 0; border-radius: 0; background: none; }
+#sheet.grid li[data-kind] { position: relative; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; min-height: 0; padding: 0 0 6px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
+#sheet.grid .head { display: flex; justify-content: flex-start; grid-column: 1 / -1; z-index: 2; padding: 2px 2px 6px; border: 0; }
+#sheet.grid .head span, #sheet.grid .words { display: none; }
+#sheet.grid .empty { grid-column: 1 / -1; border: 0; }
+#sheet.grid .film-open { grid-area: auto; width: 100%; height: auto; aspect-ratio: 9 / 16; border-radius: 0; background: #15181d; }
+#sheet.grid .film-open:disabled { opacity: 1; }
+#sheet.grid .film-open:disabled .icon { display: none; }
+#sheet.grid .film-open:hover::after { content: none; }
+#sheet.grid .thumb { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; }
+#sheet.grid .thumb:not([src]) { visibility: hidden; }
+#sheet.grid .film-open .icon { width: 44px; height: 44px; border-radius: 50%; background: #000a; -webkit-mask: none; mask: none; filter: none; }
+#sheet.grid .film-open .icon::before { content: ''; position: absolute; inset: 12px; background: #fff; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+#sheet.grid .film-open .icon:hover { background: #1b5fd0; }
+#sheet.grid li:has(.tick:checked) .film-open::after { content: ''; position: absolute; inset: 0; background: #2f6fe44d; pointer-events: none; }
+#sheet.grid .tick { grid-area: auto; position: absolute; top: 8px; left: 8px; z-index: 1; width: 24px; height: 24px; border: 2px solid #fff; border-radius: 50%; background: #0005; box-shadow: 0 0 4px #0007; }
+#sheet.grid .tick::before { width: 14px; height: 14px; }
+#sheet.grid .tick:hover { background: #0008; }
+#sheet.grid .tick:checked { background: #2f6fe4; }
+#sheet.grid .tick:disabled { display: none; }
+#sheet.grid li[data-kind] > .cell { grid-column: auto; width: auto; margin: 0 8px; }
+#sheet.grid .pick { margin-top: 5px; }
+#sheet.grid li[data-kind] > .when { width: auto; justify-self: start; margin: 0 1px; padding: 1px 6px; font-size: 12px; line-height: 17px; }
+#sheet.grid li[data-kind] > .state { -webkit-line-clamp: 4; font-size: 12px; line-height: 17px; }
+.sheet-fresh { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 13px; }
 .warn { color: var(--amber); }
 .warn input { margin: 0 4px 0 0; vertical-align: -2px; }
 #shotDialog { width: min(900px, 94vw); }

@@ -54,11 +54,21 @@
     <button id="brief" type="button" hidden></button>
     </div>
     <div id="contentPane" class="pane" role="tabpanel" aria-labelledby="tabContent">
+      <div id="sourceBar" class="bar chrome">
+        <label for="source">Sumber</label>
+        <select id="source"></select>
+        <button id="sourceEdit" class="only" data-icon="pencil-simple" aria-label="Ubah sumber" data-tip="Ganti nama, folder, fanspage, atau tugas sumber ini, atau lepaskan dari panel."></button>
+        <button id="sourceNew" class="only" data-icon="plus" aria-label="Tambah sumber" data-tip="Folder video bisnis lain, dengan caption dan jadwal dari Excel."></button>
+        <button id="sourceExcel" data-icon="scroll" aria-label="Buka Excel" data-tip="Isi caption, hashtag, link, tanggal, dan jam di sini. Simpan, lalu kembali ke panel.">Buka Excel</button>
+        <button id="sourceFolder" class="only" data-icon="folder-open" aria-label="Buka folder" data-tip="Taruh video baru di folder ini."></button>
+      </div>
       <div class="bar">
         <input id="search" type="search" placeholder="Cari video atau produk" aria-label="Cari video atau produk">
+        <select id="sheetOnly" aria-label="Status baris Excel" hidden><option value="">Semua baris</option><option value="ready">Siap</option><option value="problem">Perlu diperbaiki</option><option value="sent">Sudah dijadwalkan atau diposting</option></select>
         <select id="group" aria-label="Folder"></select>
         <select id="only" aria-label="Status"><option value="">Semua status</option><option value="none">Belum ke akun ini</option><option value="any">Sudah ke akun ini</option></select>
-        <button id="reload" class="only" data-icon="arrows-clockwise" aria-label="Muat ulang" data-tip="Baca ulang isi folder dan ambil data terbaru dari Rupa Studio."></button>
+        <button id="sheetView" class="only" data-icon="squares-four" hidden></button>
+        <button id="reload" class="only" data-icon="arrows-clockwise" aria-label="Muat ulang" data-tip="Baca ulang isi folder dan data captionnya."></button>
         <button id="folder" class="only" data-icon="folder-open" aria-label="Ganti folder" data-tip="Pilih folder lain sebagai sumber video."></button>
       </div>
       <p class="hint"><span id="libraryNote"></span> <span id="rupa" class="status" role="status"></span></p>
@@ -71,6 +81,8 @@
         <button id="pickNone" data-icon="x" aria-label="Batal pilih" data-tip="Hapus semua centang.">Batal</button>
       </div>
       <div id="gallery"></div>
+      <p id="sheetFresh" class="sheet-fresh" hidden><span></span> <button id="sheetFill" data-icon="plus" aria-label="Tambahkan ke Excel" data-tip="Menulis nama videonya di baris kosong berikutnya. Baris yang sudah ada tidak berubah.">Tambahkan ke Excel</button></p>
+      <ol id="sheet" aria-label="Isi Excel" hidden></ol>
     </div>
     <div id="postsPane" class="pane" role="tabpanel" aria-labelledby="tabPosts" hidden>
       <div id="postPlace" class="chips" role="group" aria-label="Saring platform"></div>
@@ -164,6 +176,7 @@
 <dialog id="postDialog"><form method="dialog">
   <h2></h2>
   <p id="postWhat"></p>
+  <label id="postTask" hidden></label>
   <fieldset id="postTo"><legend>Tujuan, dikerjakan bergiliran dari atas ke bawah</legend><div id="targets"></div></fieldset>
   <div id="postPlan">
     <label for="planPick">Waktu posting</label>
@@ -189,6 +202,27 @@
   <p class="hint" id="postHint"></p>
   <p class="error" role="alert"></p>
   <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa memposting.">Batal</button><button class="main" value="ok" data-icon="paper-plane-tilt" aria-label="Posting" data-tip=""><span></span></button></div>
+</form></dialog>
+
+<dialog id="sourceDialog"><form method="dialog">
+  <h2></h2>
+  <label>Nama bisnis <input id="sourceName" spellcheck="false" placeholder="Misalnya Toko Saya"></label>
+  <label for="sourcePath">Folder video</label>
+  <div class="bar"><input id="sourcePath" spellcheck="false" placeholder="D:\Konten\Toko Saya"><button type="button" id="sourcePick" data-icon="folder-open" aria-label="Pilih folder" data-tip="Pilih folder lewat jendela Windows.">Pilih</button></div>
+  <label>Fanspage tujuan <select id="sourceAccount"></select></label>
+  <label>Tugas <select id="sourceTask"></select></label>
+  <p class="hint">Panel membuat jadwal.xlsx di folder itu bila belum ada. Yang sudah ada tetap dipakai.</p>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button type="button" id="sourceDelete" data-icon="trash" aria-label="Lepaskan sumber" data-tip="Hanya menghapusnya dari panel. Video, Excel, dan jadwal yang sudah dibuat tetap ada."><span>Lepaskan</span></button><span class="grow"></span><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan sumber ini.">Simpan</button></div>
+</form></dialog>
+
+<dialog id="timeDialog"><form method="dialog">
+  <h2>Jam terbit</h2>
+  <p id="timeWhat"></p>
+  <div class="pair"><label>Tanggal <input id="timeDay" type="date"></label><label>Jam <input id="timeClock" type="time"></label></div>
+  <p class="hint" id="timeHint"></p>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button type="button" id="timeClear" data-icon="trash" aria-label="Kosongkan" data-tip="Hapus tanggal dan jamnya, jadi memakai jam template saat dijadwalkan.">Kosongkan</button><span class="grow"></span><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan ke Excel.">Simpan</button></div>
 </form></dialog>
 
 <dialog id="filmDialog"><form method="dialog">

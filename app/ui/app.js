@@ -495,7 +495,8 @@ async function flush() {
   clearTimeout(timer);
   const now = dirty;
   dirty = {};
-  if (now.content) await invoke('save_content', { video: data.draft.video, content: content(), button: data.draft.button });
+  // Isi video dari Excel disimpan ke Excel-nya, bukan ke data panel.
+  if (now.content) await invoke('save_content', { video: sheetContent() ? '' : data.draft.video, content: content(), button: data.draft.button });
   if (now.steps) await invoke('save_steps', { task: data.task, steps: steps() });
 }
 /** Simpan yang tertunda, jalankan perubahan, lalu tampilkan data terbaru. */
@@ -681,10 +682,69 @@ $('importCookies').onclick = () => submit($('cookieDialog'), async () => {
 // ---------- Konten ----------
 const EMPTY = { caption: '', link: '', hashtag: '', keyword: '' };
 const product = (path = data.draft.video) => data.rupa[path.replaceAll('/', '\\').toLowerCase()];
-/** Perubahan di panel didahulukan, lalu isi dari Rupa Studio. */
-const content = (path = data.draft.video) => data.contents[path] || product(path)?.content || EMPTY;
+const sheetKey = (path) => path.replaceAll('/', '\\').toLowerCase();
+/** Yang diketik di kolom kiri tetapi belum tertulis ke Excel, menurut video. Disimpan juga di WebView supaya tidak hilang bila panel ditutup selagi Excel terbuka. */
+const DRAFTS = 'belum-ke-excel';
+const drafts = JSON.parse(localStorage.getItem(DRAFTS) || '{}');
+const sheetContent = (path = data.draft.video) => {
+  const saved = data.sheets[sheetKey(path)];
+  return saved && { ...saved, ...drafts[sheetKey(path)] };
+};
+let draftTimer;
+let draftError = '';
+let saving = null;
+function draftLater(wait) {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDrafts, wait);
+}
+/** Tulis ketikan yang tertunda ke Excel. Yang gagal disimpan dan dicoba lagi. */
+function saveDrafts() {
+  clearTimeout(draftTimer);
+  saving = (saving ?? Promise.resolve()).then(writeDrafts);
+  return saving;
+}
+async function writeDrafts() {
+  draftError = '';
+  for (const [key, values] of Object.entries(drafts)) {
+    const sent = { ...values };
+    try {
+      const source = data.sources.find((s) => key.startsWith(`${sheetKey(s.folder)}\\`));
+      // Barisnya dicari ulang, karena Excel bisa diurutkan selagi ketikannya menunggu.
+      if (!source) {
+        delete drafts[key];
+        continue;
+      }
+      const row = (await invoke('read_source', { id: source.id })).rows.find((r) => r.path && sheetKey(r.path) === key);
+      if (!row) throw 'Baris video ini tidak ada lagi di Excel.';
+      await invoke('set_source_content', { id: source.id, line: row.line, name: row.name, values: sent });
+      data.sheets = (await invoke('read_source', { id: source.id })).contents;
+      // Yang diketik lagi selagi menyimpan belum ikut tertulis.
+      for (const [field, value] of Object.entries(sent)) if (drafts[key][field] === value) delete drafts[key][field];
+      if (!Object.keys(drafts[key]).length) delete drafts[key];
+    } catch (error) {
+      draftError = String(error);
+    }
+  }
+  localStorage.setItem(DRAFTS, JSON.stringify(drafts));
+  if (Object.keys(drafts).length) draftLater(5000);
+  if (book() && loaded === book().id && (await readSheet().catch(() => false))) showSheet();
+  showOrigin();
+}
+/** Isi Excel didahulukan. Selain itu perubahan di panel didahulukan, lalu isi dari Rupa Studio. */
+const content = (path = data.draft.video) => sheetContent(path) || data.contents[path] || product(path)?.content || EMPTY;
 
 function showOrigin() {
+  if (sheetContent()) {
+    const { own_button: button } = sheetContent();
+    const pending = !!drafts[sheetKey(data.draft.video)];
+    const scheduled = data.postings.some((p) => p.video === data.draft.video && p.status === 'waiting');
+    $('product').classList.toggle('warn', pending && !!draftError);
+    if (pending) $('product').textContent = draftError ? `Belum tersimpan ke Excel: ${draftError} Dicoba lagi otomatis.` : 'Menyimpan ke Excel…';
+    else $('product').textContent = `Tersimpan di Excel. ${scheduled ? 'Video ini sudah terjadwal dengan isi sebelumnya; untuk memakai isi baru, batalkan lalu jadwalkan lagi. ' : ''}${button ? `Teks tombolnya: ${button}` : 'Kolom teks_tombol kosong, jadi memakai teks tombol di bawah.'}`;
+    $('origin').hidden = true;
+    return;
+  }
+  $('product').classList.remove('warn');
   const from = product();
   const edited = data.contents[data.draft.video];
   $('product').textContent = from ? `${from.code} · ${from.title}` : data.draft.video ? `Video ini belum dipasang ke produk di Rupa Studio.${onPhone() ? ' Isi sendiri nama produknya di bawah.' : ''}` : '';
@@ -702,6 +762,14 @@ $('revert').onclick = async () => {
 
 for (const key of FIELDS) {
   $(key).oninput = () => {
+    if (sheetContent()) {
+      const at = sheetKey(data.draft.video);
+      drafts[at] = { ...drafts[at], [key]: $(key).value };
+      localStorage.setItem(DRAFTS, JSON.stringify(drafts));
+      draftLater(1000);
+      showOrigin();
+      return;
+    }
     data.contents[data.draft.video] = { ...content(), [key]: $(key).value };
     later('content');
     if (key === 'caption') mark();
@@ -728,7 +796,7 @@ function showDetail() {
   $('fields').disabled = !video;
   // Kolom yang sedang diketik tidak ditimpa.
   for (const key of FIELDS) if (document.activeElement !== $(key)) $(key).value = content()[key];
-  $('buttonLabel').textContent = onPhone() ? 'Teks di keranjang (paling banyak 30 karakter), berlaku untuk semua video' : 'Teks tombol produk, berlaku untuk semua video';
+  $('buttonLabel').textContent = onPhone() ? 'Teks di keranjang (paling banyak 30 karakter), berlaku untuk semua video' : 'Teks tombol produk, berlaku untuk semua video yang tidak punya teks_tombol di Excel';
   // Di Shopee namanya hanya untuk mencocokkan produk dari link, jadi cukup diisi bila Rupa Studio tidak punya.
   const shopee = document.body.dataset.kind === 'shopee';
   $('keywordBox').hidden = shopee && !!product();
@@ -740,6 +808,8 @@ function showDetail() {
 }
 async function selectVideo(path) {
   try {
+    // Kolom yang aktif tidak ditimpa, jadi dilepas dulu supaya isi video lama tidak tertinggal di video baru.
+    if ($('fields').contains(document.activeElement)) document.activeElement.blur();
     await change('select_video', { video: path });
     showDetail();
     mark();
@@ -911,6 +981,7 @@ function clip(video) {
 
 /** Perbarui tanda pilihan dan caption tanpa memuat ulang gambarnya. */
 function mark() {
+  for (const line of $('sheet').children) line.classList.toggle('on', !!line.dataset.path && line.dataset.path === data.draft.video);
   for (const card of $('gallery').children) {
     const { path, name } = card.dataset;
     const [title, state] = card.lastElementChild.children;
@@ -928,7 +999,271 @@ function mark() {
   }
 }
 
+// ---------- Sumber Excel ----------
+/** Sumber Excel yang sedang dibuka, atau tidak ada bila galerinya Rupa Studio. Akun di HP selalu memakai Rupa Studio. */
+const book = () => (onPhone() ? undefined : data.sources.find((s) => s.id === data.source));
+let rows = []; // isi Excel sumber itu
+let loaded = null; // ID sumber yang isinya sedang ada di `videos`
+let sheetNote = { fresh: 0, unwritten: '' };
+const rowTime = (row) => (row.day && row.clock ? new Date(`${row.day}T${row.clock}`).getTime() : 0);
+const dayText = (day) => new Date(`${day}T00:00`).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Teks, warna, penjelasan, dan golongan satu baris. Golongan `sent` tidak bisa dicentang lagi. */
+function rowState(row) {
+  const post = row.path && postOf(row.path, book().account);
+  if (post && !['failed', 'missed'].includes(post.status)) {
+    const now = row.content;
+    const time = rowTime(row);
+    const moved = post.status === 'waiting' && (['caption', 'link', 'hashtag', 'own_button'].some((key) => now[key] !== post.content[key]) || (time && time !== post.time));
+    if (moved) return [`${postLabel(post)}, berbeda dengan Excel`, 'amber', 'Isi atau jam di Excel tidak sama dengan yang sudah dijadwalkan. Yang dipakai adalah jadwalnya. Untuk memakai isi Excel, batalkan jadwalnya di tab Posting, lalu jadwalkan lagi.', 'sent'];
+    return [postLabel(post), STATUS[post.status][1], post.note, 'sent'];
+  }
+  if (row.done) return [row.status, row.status.toLowerCase() === 'terposting' ? 'green' : 'amber', 'Menurut kolom status di Excel. Kosongkan sel statusnya bila video ini memang ingin diposting lagi.', 'sent'];
+  if (row.problem) return [row.problem, 'amber', `Perbaiki baris ${row.line} di Excel, lalu simpan.`, 'problem'];
+  if (post) return [`${STATUS[post.status][0]}, bisa dijadwalkan lagi`, STATUS[post.status][1], post.note, 'ready'];
+  const time = rowTime(row);
+  if (time && time < Date.now()) return ['Jamnya sudah lewat', 'amber', 'Ganti tanggal atau jamnya di Excel, atau pakai Posting sekarang.', 'ready'];
+  return ['Siap', 'green', 'Centang, lalu klik Jadwalkan.', 'ready'];
+}
+
+/** Ubah jam terbit satu baris, disimpan ke Excel. Yang sudah terjadwal ikut pindah jadwalnya. */
+function askRowTime(row) {
+  const dialog = $('timeDialog');
+  const { id, account: owner } = book();
+  const post = row.path && postOf(row.path, owner);
+  const waiting = post?.status === 'waiting' ? post : null;
+  $('timeWhat').textContent = row.name;
+  const now = waiting ? local(waiting.time) : '';
+  $('timeDay').value = now ? now.slice(0, 10) : row.day;
+  $('timeClock').value = now ? now.slice(11) : row.clock;
+  $('timeDay').min = local(Date.now()).slice(0, 10);
+  $('timeClear').hidden = !!waiting;
+  $('timeHint').textContent = waiting ? 'Video ini sudah terjadwal. Jadwal dan Excel diubah bersamaan.' : 'Jam boleh kosong, berarti memakai jam template di tanggal itu.';
+  $('timeClear').onclick = () => {
+    $('timeDay').value = $('timeClock').value = '';
+    dialog.querySelector('button[value=ok]').click();
+  };
+  submit(dialog, async () => {
+    const [day, clock] = [$('timeDay').value, $('timeClock').value];
+    if (clock && !day) throw 'Isi tanggalnya juga.';
+    if (waiting && !(day && clock)) throw 'Isi tanggal dan jamnya.';
+    const time = day && clock ? new Date(`${day}T${clock}`).getTime() : 0;
+    if (time ? time <= Date.now() : day && day < local(Date.now()).slice(0, 10)) throw 'Jam itu sudah lewat.';
+    await invoke('set_source_time', { id, line: row.line, name: row.name, day, clock });
+    try {
+      if (waiting) await change('set_posting', { id: waiting.id, action: 'time', time });
+    } catch (error) {
+      throw `Excel sudah diubah, tetapi jadwalnya belum: ${error}`;
+    } finally {
+      await loadVideos();
+    }
+  });
+}
+
+/** Tampilan isi Excel: daftar menurun, atau kotak-kotak bergambar besar seperti galeri Rupa Studio. */
+const VIEW = 'tampilan-excel';
+let grid = localStorage.getItem(VIEW) === 'kotak';
+function showView() {
+  $('sheet').classList.toggle('grid', grid);
+  setIcon($('sheetView'), grid ? 'list' : 'squares-four');
+  hint($('sheetView'), grid ? 'Tampilkan sebagai daftar' : 'Tampilkan sebagai kotak', grid ? 'Satu baris per video, lengkap dengan captionnya.' : 'Gambar videonya besar, seperti galeri Rupa Studio.');
+}
+$('sheetView').onclick = () => {
+  grid = !grid;
+  localStorage.setItem(VIEW, grid ? 'kotak' : 'daftar');
+  showView();
+  $('sheet').scrollTop = 0;
+};
+showView();
+/** Di tampilan kotak hanya tombol putarnya yang memutar; bagian gambar lain memilih videonya. Enter dan Spasi selalu memutar. */
+const plays = (event) => !grid || !event.detail || !!event.target.closest('.icon');
+
+/** Baris yang belum siap tetap bisa dipilih, supaya jelas mana yang masih harus diisi; saat dijadwalkan dilewati. */
+const pickable = (row, kind) => !!row.path && kind !== 'sent';
+
+function sheetRow(row) {
+  const [text, color, info, kind] = rowState(row);
+  const video = videos.find((v) => v.path === row.path);
+  const picture = el('img', { className: 'thumb', alt: '' });
+  if (video) thumb(video).then((src) => (picture.src = src), () => {});
+  const tick = hint(el('input', { type: 'checkbox', className: 'tick', checked: picked.has(row.path), disabled: !pickable(row, kind), onchange: () => {
+    if (tick.checked) picked.add(row.path);
+    else picked.delete(row.path);
+    showPicked();
+  } }), `Pilih ${row.name}`, 'Centang satu atau beberapa baris, atau tahan dan seret mouse, lalu klik Posting sekarang atau Jadwalkan.');
+  if (!pickable(row, kind)) hint(tick, 'Tidak bisa dipilih', kind === 'sent' ? 'Sudah dijadwalkan atau diposting.' : text);
+  const play = hint(el('button', { type: 'button', className: 'film-open', disabled: !video, onclick: (event) => plays(event) && openFilm(row.path, video.time) }, picture, icon('play')), 'Putar video', row.name);
+  const name = hint(el('button', { type: 'button', className: 'pick cell', disabled: !video, textContent: row.name || '(kosong)' }), row.name || 'Nama video kosong', `Baris ${row.line} di Excel. Klik untuk mencentang dan membukanya.`);
+  const time = row.day ? `${dayText(row.day)}${row.clock ? ` ${row.clock.replace(':', '.')}` : ', jam template'}` : 'Jam template';
+  // Yang sudah atau sedang diposting tidak punya jam untuk diubah lagi.
+  const fixed = kind === 'sent' && postOf(row.path, book().account)?.status !== 'waiting';
+  const words = [row.content.caption, row.content.hashtag].filter(Boolean).join(' ');
+  const line = el('li', { className: row.path && row.path === data.draft.video ? 'on' : '', onclick: (event) => {
+    if (!video || event.target.closest('.tick, .when') || (event.target.closest('.film-open') && plays(event))) return;
+    // Dari kotak centang sampai nama video ikut mencentang; caption dan status hanya membuka barisnya di kolom kiri.
+    if (!tick.disabled && !event.target.closest('.words, .state') && event.clientX <= name.getBoundingClientRect().right) tick.click();
+    selectVideo(row.path);
+  } }, tick, play, name, hint(el('span', { className: `cell words ${words ? '' : 'dim'}`, textContent: words || '(kosong)' }), 'Caption', words),
+  hint(el('button', { type: 'button', className: `when ${row.day ? '' : 'dim'}`, textContent: time, disabled: fixed, onclick: () => askRowTime(row) }), `Jam terbit: ${time}`, fixed ? '' : 'Klik untuk mengubah. Tersimpan ke Excel.'), hint(el('span', { className: `cell state ${color}`, textContent: text }), text, info));
+  line.dataset.kind = kind;
+  if (row.path) line.dataset.path = row.path;
+  if (pickable(row, kind)) line.dataset.pick = row.path;
+  return line;
+}
+
+/** Urutan tabel menurut jam terbit: '' seperti di Excel, 'up' paling awal dulu, 'down' paling akhir dulu. Excel-nya tidak ikut diurutkan. */
+let sorted = '';
+const SORTS = {
+  '': ['up', 'Klik untuk mengurutkan dari yang paling awal terbit.'],
+  up: ['down', 'Terurut dari yang paling awal. Klik untuk membalik.'],
+  down: ['', 'Terurut dari yang paling akhir. Klik untuk kembali ke urutan Excel.'],
+};
+/** Jadwal yang berlaku, lalu jam di Excel. Yang hanya bertanggal dihitung akhir harinya; 0 berarti belum ada jamnya. */
+function sortTime(row) {
+  const post = row.path && postOf(row.path, book().account);
+  if (post && !['failed', 'missed'].includes(post.status)) return post.time;
+  return rowTime(row) || (row.day ? new Date(`${row.day}T23:59:59`).getTime() : 0);
+}
+function sortHead() {
+  const [next, info] = SORTS[sorted];
+  return hint(el('button', { type: 'button', className: `sort ${sorted}`, onclick: () => {
+    sorted = next;
+    showSheet();
+    $('sheet').scrollTop = 0;
+    $('sheet').querySelector('.sort').focus({ preventScroll: true });
+  } }, 'Jam terbit', icon(sorted ? 'caret-down' : 'arrows-vertical')), 'Urutkan jam terbit', info);
+}
+
+function showSheet() {
+  const list = rows.map((row) => [row, rowState(row)[3]]);
+  for (const path of picked) if (!list.some(([row, kind]) => row.path === path && pickable(row, kind))) picked.delete(path);
+  if ($('lasso').hidden) showPicked();
+  const find = $('search').value.trim().toLowerCase();
+  const only = $('sheetOnly').value;
+  const shown = list.filter(([row, kind]) => (!only || kind === only) && `${row.name} ${row.content.caption} ${row.content.hashtag}`.toLowerCase().includes(find)).map(([row]) => row);
+  if (sorted) {
+    const times = new Map(shown.map((row) => [row, sortTime(row)]));
+    // Yang belum punya jam selalu di bawah.
+    shown.sort((a, b) => {
+      const [x, y] = [times.get(a), times.get(b)];
+      return !x || !y ? !x - !y : sorted === 'up' ? x - y : y - x;
+    });
+  }
+  const top = $('sheet').scrollTop;
+  const head = el('li', { className: 'head' }, el('span', { textContent: 'Video' }), el('span', { className: 'words', textContent: 'Caption' }), sortHead(), el('span', { className: 'state', textContent: 'Status' }));
+  $('sheet').replaceChildren(head, ...shown.map(sheetRow));
+  if (!shown.length) $('sheet').append(el('li', { className: 'empty', textContent: rows.length ? 'Tidak ada baris yang cocok.' : 'Excel-nya masih kosong. Taruh video di foldernya, lalu tambahkan ke Excel.' }));
+  $('sheet').scrollTop = top;
+  const count = (kind) => list.filter(([, k]) => k === kind).length;
+  const to = account(book().account);
+  $('libraryNote').textContent = [`Ke ${to ? to.name : 'akun yang sudah dihapus'}`, `${count('ready')} siap`, count('problem') && `${count('problem')} perlu diperbaiki`, count('sent') && `${count('sent')} sudah dijadwalkan atau diposting`].filter(Boolean).join(' · ');
+  $('rupa').textContent = sheetNote.unwritten ? `Status belum ditulis ke Excel: ${sheetNote.unwritten}` : '';
+  $('rupa').className = 'status warn';
+  $('sheetFresh').hidden = !sheetNote.fresh;
+  $('sheetFresh').firstElementChild.textContent = `${sheetNote.fresh} video di folder belum ada di Excel.`;
+}
+
+/** Baca ulang Excel. Hasilnya true bila ada yang berubah. */
+async function readSheet() {
+  const { id } = book();
+  const now = await invoke('read_source', { id });
+  if (book()?.id !== id) return false;
+  const next = { fresh: now.fresh, unwritten: now.unwritten };
+  const same = JSON.stringify([rows, sheetNote]) === JSON.stringify([now.rows, next]);
+  rows = now.rows;
+  sheetNote = next;
+  data.sheets = now.contents;
+  return !same;
+}
+
+function showSources() {
+  const now = book();
+  $('source').replaceChildren(el('option', { value: '', textContent: 'Rupa Studio' }), ...data.sources.map((s) => el('option', { value: s.id, textContent: `${s.name} (Excel)` })));
+  $('source').value = now?.id ?? '';
+  for (const id of ['sourceEdit', 'sourceExcel', 'sourceFolder', 'sheetOnly', 'sheetView', 'sheet']) $(id).hidden = !now;
+  for (const id of ['group', 'only', 'folder', 'gallery']) $(id).hidden = !!now;
+  $('search').placeholder = now ? 'Cari video atau caption' : 'Cari video atau produk';
+  if (!now) $('sheetFresh').hidden = true;
+}
+/** Pindah sumber, dan bila bisa, panel ikut pindah ke fanspage dan tugasnya. */
+async function openSource() {
+  picked.clear();
+  showPicked();
+  rows = [];
+  const now = book();
+  if (now && !busy && account(now.account)) await goTo(now.account, now.task);
+  await loadVideos();
+  sync();
+}
+$('source').onchange = async () => {
+  try {
+    await change('select_source', { id: $('source').value });
+    await openSource();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+};
+function askSource(now) {
+  const dialog = $('sourceDialog');
+  const pages = data.accounts.filter((a) => !a.kind);
+  dialog.querySelector('h2').textContent = now.id ? 'Ubah sumber' : 'Tambah sumber Excel';
+  $('sourceName').value = now.name;
+  $('sourcePath').value = now.folder;
+  $('sourceAccount').replaceChildren(...pages.map((a) => el('option', { value: a.id, textContent: a.name, selected: a.id === now.account })));
+  $('sourceTask').replaceChildren(...data.tasks.filter((t) => !t.kind).map((t) => el('option', { value: t.id, textContent: t.name, selected: t.id === now.task })));
+  $('sourceDelete').hidden = !now.id;
+  $('sourceDelete').lastElementChild.textContent = 'Lepaskan';
+  const error = dialog.querySelector('.error');
+  $('sourcePick').onclick = async () => {
+    try {
+      const folder = await invoke('pick_folder');
+      if (folder) $('sourcePath').value = folder;
+    } catch (e) {
+      error.textContent = String(e);
+    }
+  };
+  $('sourceDelete').onclick = async () => {
+    const text = $('sourceDelete').lastElementChild;
+    if (text.textContent === 'Lepaskan') return (text.textContent = 'Klik lagi untuk melepaskan');
+    try {
+      await change('delete_source', { id: now.id });
+      dialog.close();
+      await openSource();
+    } catch (e) {
+      error.textContent = String(e);
+    }
+  };
+  submit(dialog, async () => {
+    data = await invoke('save_source', { source: { id: now.id, name: $('sourceName').value, folder: $('sourcePath').value, account: $('sourceAccount').value, task: $('sourceTask').value } });
+    await openSource();
+  });
+}
+$('sourceNew').onclick = () => askSource({ id: '', name: '', folder: '', account: data.current, task: data.task });
+$('sourceEdit').onclick = () => askSource(book());
+for (const [id, folder] of [['sourceExcel', false], ['sourceFolder', true]]) $(id).onclick = () => invoke('open_source', { id: book().id, folder }).catch((error) => notice(String(error), 'fail'));
+$('sheetFill').onclick = async () => {
+  try {
+    const count = await invoke('fill_source', { id: book().id });
+    await loadVideos();
+    notice(`${count} video ditambahkan ke Excel. Klik Buka Excel untuk mengisi captionnya.`, 'ok');
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+};
+$('sheetOnly').onchange = () => showSheet();
+
 function showGallery() {
+  showSources();
+  // Pindah antara akun Facebook dan HP juga bisa mengganti sumbernya.
+  if (loaded !== null && loaded !== (book()?.id ?? '')) return void loadVideos();
+  if (book()) {
+    seen.disconnect();
+    queue.length = 0;
+    stopFilm();
+    $('gallery').replaceChildren();
+    showSheet();
+    return;
+  }
   const find = $('search').value.trim().toLowerCase();
   const group = $('group').value;
   const only = $('only').value;
@@ -943,13 +1278,21 @@ function showGallery() {
 
 async function loadVideos() {
   let problem = '';
+  const source = book()?.id ?? '';
   try {
-    videos = await invoke('videos');
-    tidy().catch(() => {});
+    const list = await invoke('videos', { source });
+    // Sumbernya diganti selagi dibaca; pembacaan berikutnya yang berlaku.
+    if ((book()?.id ?? '') !== source) return;
+    videos = list;
+    loaded = source;
+    if (source) await readSheet();
+    else tidy().catch(() => {});
     for (const path of picked) if (!videos.some((v) => v.path === path)) picked.delete(path);
     showPicked();
   } catch (error) {
     videos = [];
+    rows = [];
+    loaded = source;
     problem = String(error);
   }
   const group = $('group').value;
@@ -969,6 +1312,12 @@ async function sync() {
   if (syncing || busy) return;
   syncing = true;
   try {
+    const source = book()?.id ?? '';
+    if (source) {
+      const list = await invoke('videos', { source });
+      if (book()?.id === source && ((await readSheet()) || JSON.stringify(list) !== JSON.stringify(videos))) await loadVideos();
+      return;
+    }
     let state = ['Rupa Studio tersambung.', 'ok'];
     try {
       if (await invoke('sync_rupa')) {
@@ -980,10 +1329,11 @@ async function sync() {
     } catch (error) {
       state = [`${error} Memakai data terakhir.`, 'warn'];
     }
+    if (book()) return;
     $('rupa').textContent = state[0];
     $('rupa').className = `status ${state[1]}`;
-    const now = await invoke('videos').catch(() => null);
-    if (now && JSON.stringify(now) !== JSON.stringify(videos)) await loadVideos();
+    const now = await invoke('videos', { source: '' }).catch(() => null);
+    if (now && !book() && JSON.stringify(now) !== JSON.stringify(videos)) await loadVideos();
   } catch (error) {
     notice(String(error), 'fail');
   } finally {
@@ -996,6 +1346,7 @@ $('reload').onclick = async () => {
 };
 window.addEventListener('focus', sync);
 setInterval(sync, 30000);
+listen('sheet', ({ payload }) => data && payload === book()?.id && sync());
 $('folder').onclick = () => ask('Folder konten', 'Lokasi folder', data.folder, null, async (folder) => {
   await change('set_folder', { folder });
   await loadVideos();
@@ -1017,9 +1368,14 @@ function postOf(path, id = data.current) {
   return data.postings.filter((p) => p.video === path && p.account === id).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))[0];
 }
 
+function countPicked() {
+  if ($('rupa').classList.contains('bad')) $('rupa').textContent = '';
+  const waiting = book() ? rows.filter((row) => picked.has(row.path) && rowState(row)[3] === 'problem').length : 0;
+  $('pickCount').textContent = `${picked.size} dipilih${waiting ? `, ${waiting} belum siap` : ''}`;
+}
 function showPicked() {
   $('pickBar').hidden = !picked.size;
-  $('pickCount').textContent = `${picked.size} dipilih`;
+  countPicked();
 }
 /** Seret mouse di `gallery` untuk mencentang semua isi yang tersentuh kotak. Mulai dari yang bercentang berarti melepas centangnya.
     `key` adalah nama data penanda isinya, `still` bagian yang tidak memulai seretan. */
@@ -1103,8 +1459,14 @@ const dragPick = (gallery, picked, key, still, { count, cancel, done }) => galle
   } };
   for (const [name, act] of Object.entries(events)) addEventListener(name, act, true);
 });
-dragPick($('gallery'), picked, 'path', 'video, .film', { count: () => ($('pickCount').textContent = `${picked.size} dipilih`), cancel: mark, done: showPicked });
+dragPick($('gallery'), picked, 'path', 'video, .film', { count: countPicked, cancel: mark, done: showPicked });
+dragPick($('sheet'), picked, 'pick', '.head, .words, .when, .state', { count: countPicked, cancel: () => showSheet(), done: showPicked });
 $('pickAll').onclick = () => {
+  if (book()) {
+    for (const row of $('sheet').querySelectorAll('[data-pick]')) picked.add(row.dataset.pick);
+    showSheet();
+    return;
+  }
   for (const card of $('gallery').children) picked.add(card.dataset.path);
   mark();
   showPicked();
@@ -1113,6 +1475,7 @@ $('pickNone').onclick = () => {
   picked.clear();
   mark();
   showPicked();
+  if (book()) showSheet();
 };
 
 /** Waktu setempat untuk isian datetime-local. */
@@ -1126,6 +1489,7 @@ function postDialog(title, what, okText, okIcon) {
   setIcon(ok, okIcon);
   ok.lastElementChild.textContent = okText;
   $('postTime').min = local(Date.now());
+  $('postTask').hidden = true;
   return dialog;
 }
 
@@ -1147,13 +1511,36 @@ function goals(list, saved) {
 }
 
 // ---------- Template waktu ----------
-/** Video dan tujuan dialog yang sedang terbuka; `edit` adalah id template yang diubah, '' untuk yang baru. */
-const plan = { list: [], edit: null };
+/** Video dan tujuan dialog yang sedang terbuka; `edit` adalah id template yang diubah, '' untuk yang baru.
+    `rows` adalah baris Excel seurutan `list`, atau null bila videonya bukan dari Excel. */
+const plan = { list: [], edit: null, rows: null };
+/** Jam dari Excel. Yang jamnya kosong memakai jam template yang kosong berikutnya, di tanggalnya bila tanggalnya diisi. */
+function sheetTimes() {
+  const minute = (time) => Math.floor(time / 60000);
+  const to = goalsNow().map((t) => t.account);
+  const taken = new Set([...data.postings.filter((p) => p.status === 'waiting' && to.includes(p.account)).map((p) => p.time), ...plan.rows.map(rowTime)].map(minute));
+  const slots = slotsNow()?.times ?? [];
+  const next = (day) => {
+    const first = day ? new Date(`${day}T00:00`) : new Date();
+    for (let far = 0; far < (day ? 1 : 3650); far++) for (const slot of slots) {
+      const time = new Date(first.getFullYear(), first.getMonth(), first.getDate() + far, ...slot.split(':').map(Number)).getTime();
+      if (time <= Date.now() + 60000 || taken.has(minute(time))) continue;
+      taken.add(minute(time));
+      return time;
+    }
+    return 0;
+  };
+  // Yang bertanggal didahulukan, supaya jamnya tidak diambil baris tanpa tanggal.
+  const times = new Map();
+  for (const row of [...plan.rows].sort((a, b) => !!b.day - !!a.day)) times.set(row, rowTime(row) || next(row.day));
+  return plan.rows.map((row) => ({ path: row.path, time: times.get(row), skip: false }));
+}
 const slotsNow = () => (data.slots || []).find((s) => s.id === $('planPick').value);
 const goalsNow = () => [...$('targets').children].filter((row) => row.tick.checked).map((row) => ({ account: row.account, task: row.task.value }));
 
 /** Pasangkan tiap video dengan jam berikutnya. Jam yang sudah lewat atau sudah terisi di tujuan yang sama dilewati. */
 function planTimes() {
+  if (plan.rows) return sheetTimes();
   const slots = slotsNow();
   const first = new Date(`${$('planDate').value}T00:00`);
   if (!slots || !first.getTime()) return [];
@@ -1179,20 +1566,21 @@ function planTimes() {
 function showPlan() {
   const slots = slotsNow();
   const later = !$('postPlan').hidden;
-  $('planUse').hidden = !slots || plan.edit !== null;
+  $('planUse').hidden = !(slots || plan.rows) || plan.edit !== null;
   $('planForm').hidden = plan.edit === null;
   $('planPick').disabled = $('planNew').disabled = plan.edit !== null;
   $('planEdit').disabled = !slots || plan.edit !== null;
-  if (later) {
+  if (later && !plan.rows) {
     $('postTimeLabel').hidden = !!slots || plan.edit !== null;
     $('postGap').hidden = !!slots || plan.edit !== null || plan.list.length < 2;
   }
   $('postDialog').querySelector('button[value=ok]').disabled = plan.edit !== null;
-  if (!slots) return;
+  if (!slots && !plan.rows) return;
   const day = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });
   const clock = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' });
   let last = '';
   $('planList').replaceChildren(...planTimes().map(({ path, time, skip }) => {
+    if (!time) return el('li', { className: 'skip' }, el('span'), el('b', { textContent: '–' }), el('span', { textContent: `${fileName(path)}, belum dapat jam` }));
     const date = skip ? '' : day.format(time);
     const row = el('li', { className: skip ? 'skip' : '' }, el('span', { textContent: date === last ? '' : date }), el('b', { textContent: skip ? '–' : clock.format(time) }), el('span', { textContent: skip ? `${fileName(path)}, sudah pernah` : fileName(path) }));
     if (date) last = date;
@@ -1201,8 +1589,8 @@ function showPlan() {
 }
 function fillPlans() {
   const all = data.slots || [];
-  $('planPick').replaceChildren(...all.map((s) => el('option', { value: s.id, textContent: `${s.name} (${s.times.join(', ').replaceAll(':', '.')})` })), el('option', { value: '', textContent: 'Jam mulai dan jeda acak' }));
-  $('planPick').value = all.some((s) => s.id === data.plan) ? data.plan : '';
+  $('planPick').replaceChildren(...all.map((s) => el('option', { value: s.id, textContent: `${s.name} (${s.times.join(', ').replaceAll(':', '.')})` })), ...(plan.rows ? [] : [el('option', { value: '', textContent: 'Jam mulai dan jeda acak' })]));
+  $('planPick').value = all.some((s) => s.id === data.plan) ? data.plan : plan.rows ? all[0]?.id ?? '' : '';
 }
 function timeRow(value) {
   const row = el('span', { className: 'slot' }, el('input', { type: 'time', value, ariaLabel: 'Jam posting' }),
@@ -1271,7 +1659,69 @@ $('postDialog').addEventListener('close', () => {
 });
 $('planPick').onchange = $('planDate').oninput = $('postAgain').onchange = showPlan;
 
+/** Alasan yang dicentang belum bisa dipakai, tampil tepat di atas tabelnya sampai pilihannya berubah. */
+function sheetWarn(text) {
+  $('rupa').textContent = text;
+  $('rupa').className = 'status bad';
+}
+/** Jadwalkan atau posting baris Excel yang dicentang, ke fanspage milik sumbernya. */
+async function askSheet(later) {
+  try {
+    if (Object.keys(drafts).length) await saveDrafts();
+    await loadVideos();
+    if ([...picked].some((path) => drafts[sheetKey(path)])) return sheetWarn(`Ketikanmu belum tersimpan ke Excel: ${draftError} Tutup Excel-nya, lalu coba lagi.`);
+  } catch (error) {
+    return notice(String(error), 'fail');
+  }
+  const source = book();
+  const marked = rows.filter((row) => row.path && picked.has(row.path));
+  if (!source || !marked.length) return notice('Baris yang dicentang sudah berubah di Excel. Centang lagi.', 'fail');
+  const reason = (row) => row.problem || (later && rowTime(row) && rowTime(row) < Date.now() ? 'Jamnya sudah lewat' : '');
+  const chosen = marked.filter((row) => !reason(row));
+  const left = marked.filter(reason);
+  const why = left.slice(0, 3).map((row) => `${fileName(row.path)} (${reason(row)})`).join(', ') + (left.length > 3 ? ` dan ${left.length - 3} lainnya` : '');
+  if (!chosen.length) return sheetWarn(`Belum bisa ${later ? 'dijadwalkan' : 'diposting'}: ${why}.`);
+  const list = chosen.map((row) => row.path);
+  const dialog = postDialog(later ? 'Jadwalkan posting' : 'Posting sekarang?', `${list.length} video ke ${account(source.account)?.name ?? 'akun yang sudah dihapus'}, dari Excel ${source.name}`, later ? 'Jadwalkan' : 'Posting sekarang', later ? 'calendar-plus' : 'paper-plane-tilt');
+  hint(dialog.querySelector('button[value=ok]'), later ? 'Jadwalkan' : 'Posting sekarang', later ? 'Panel akan memposting sendiri saat jamnya tiba.' : 'Panel menekan tombol Publish sendiri. Tidak bisa dibatalkan setelah terposting.');
+  Object.assign(plan, { list, edit: null, rows: chosen });
+  $('targets').replaceChildren(...goals(list, [{ account: source.account, task: source.task }]).filter((row) => row.account === source.account));
+  for (const id of ['postTo', 'postTimeLabel', 'postAgainLabel']) $(id).hidden = true;
+  // Fanspage-nya tetap, tugasnya boleh diganti untuk kali ini saja.
+  const [goal] = $('targets').children;
+  if (goal) {
+    goal.tick.checked = !goal.task.disabled;
+    $('postTask').replaceChildren('Tugas', hint(goal.task, 'Tugas', 'Awalnya tugas milik sumber ini. Gantinya hanya untuk posting ini; tugas tetapnya diatur di Ubah sumber.'));
+    $('postTask').hidden = false;
+  }
+  $('postAgain').checked = false;
+  $('postPlan').hidden = !later;
+  const open = later && chosen.some((row) => !row.clock);
+  for (const node of [$('postPlan').querySelector('label'), $('planPick').parentElement]) node.hidden = !open;
+  $('planDate').parentElement.hidden = true;
+  $('postGap').hidden = later || list.length < 2;
+  [$('gapLow').value, $('gapHigh').value] = data.gap;
+  fillPlans();
+  showPlan();
+  $('postHint').textContent = `${left.length ? `${left.length} baris dilewati: ${why}. ` : ''}${open ? 'Yang jamnya kosong di Excel memakai jam template. ' : ''}Isi dikunci sekarang, jadi perubahan Excel sesudahnya tidak ikut.`;
+  submit(dialog, async () => {
+    const targets = goalsNow();
+    if (!targets.length) throw 'Fanspage atau tugas sumber ini sudah dihapus. Klik Ubah sumber.';
+    const planned = later ? sheetTimes() : [];
+    const full = planned.filter((v) => !v.time);
+    if (full.length) throw `Tidak ada jam template yang masih kosong untuk: ${full.map((v) => fileName(v.path)).join(', ')}. Isi jamnya di Excel atau ganti template.`;
+    const gap = [Number($('gapLow').value), Number($('gapHigh').value)].map((n) => Math.max(0, Math.round(n) || 0));
+    data = await invoke('add_postings', { new: { videos: list, targets, group: null, time: null, gap: !later && list.length > 1 ? gap : data.gap, times: planned.map((v) => v.time), plan: open ? $('planPick').value : null, again: false } });
+    picked.clear();
+    showPicked();
+    showSheet();
+    showTab('posts');
+  });
+}
 function askPost(later) {
+  if (book()) return askSheet(later);
+  for (const node of [$('postPlan').querySelector('label'), $('planPick').parentElement, $('planDate').parentElement]) node.hidden = false;
+  plan.rows = null;
   const list = videos.map((v) => v.path).filter((path) => picked.has(path));
   const groups = new Set(videos.filter((v) => picked.has(v.path)).map((v) => v.group));
   const group = groups.size === 1 ? [...groups][0] : null;
@@ -1341,13 +1791,20 @@ function askTime(post) {
 /** Putar video satu posting di atas panel. Videonya dilepas dari memori begitu ditutup. */
 async function showFilm(post) {
   try {
-    const path = await invoke('posting_video', { id: post.id });
+    openFilm(await invoke('posting_video', { id: post.id }), post.id);
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+}
+/** `stamp` membuat video yang sudah diganti tidak diambil dari cache. */
+function openFilm(path, stamp) {
+  try {
     if ($('filmDialog').open) return;
     stopFilm();
     const from = product(path);
     $('filmTitle').textContent = `${from ? `${from.code} · ` : ''}${fileName(path)}`;
     const frame = $('filmFrame');
-    const film = el('video', { autoplay: true, playsInline: true, src: `${convertFileSrc(path)}?${post.id}`, onerror: () => {
+    const film = el('video', { autoplay: true, playsInline: true, src: `${convertFileSrc(path)}?${stamp}`, onerror: () => {
       $('filmDialog').close();
       notice(`${fileName(path)} tidak bisa diputar di panel, tetapi tetap bisa diunggah.`, 'fail');
     } });
@@ -1582,6 +2039,7 @@ function showPosts() {
   const now = ACTIVE;
   showBrief();
   mark();
+  if (book() && loaded === book().id) showSheet();
   if ($('postsPane').hidden) return;
   showPlaces();
   const shown = data.postings.filter(placed);
@@ -2657,7 +3115,11 @@ function run(from, only) {
   else for (const step of steps().slice(from)) delete results[step.id];
   drawSteps();
   running = true;
-  work('Berjalan…', async () => doneText(await invoke('run', { from, only })), true);
+  work('Berjalan…', async () => {
+    if (drafts[sheetKey(data.draft.video)]) await saveDrafts();
+    if (drafts[sheetKey(data.draft.video)]) throw `Isi video ini belum tersimpan ke Excel. ${draftError}`;
+    return doneText(await invoke('run', { from, only }));
+  }, true);
 }
 
 const doneText = (text) => (data.hidden && !onPhone() && !text.endsWith('terposting.') ? `${text} Klik Buka Chrome untuk melihatnya.` : text);
@@ -2881,3 +3343,4 @@ setInterval(() => {
 }, 4000);
 await loadVideos();
 sync();
+if (Object.keys(drafts).length) saveDrafts();
