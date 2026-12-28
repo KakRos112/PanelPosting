@@ -464,8 +464,8 @@ impl Phone<'_> {
                 ok(format!("Digulir {}ke {} {far}% layar", if fast { "cepat " } else { "" }, if up { "atas" } else { "bawah" }))
             }
             "delay" => {
-                let seconds: f64 = value.trim().replace(',', ".").parse().map_err(|_| "Isi jeda dengan angka detik.")?;
-                self.rest((if seconds.is_finite() { seconds.clamp(0.0, 600.0) } else { 0.0 } * 1000.0) as u64)?;
+                let seconds = template::seconds(value)?;
+                self.rest((seconds * 1000.0) as u64)?;
                 ok(format!("{seconds} detik"))
             }
             // Dengan sasaran, hanya berhenti bila sasarannya muncul.

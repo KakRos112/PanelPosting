@@ -11,6 +11,25 @@ pub fn random(below: usize) -> usize {
     RandomState::new().build_hasher().finish() as usize % below.max(1)
 }
 
+/// Lama jeda dalam detik: "5", acak dari daftar "3, 5, 9", acak dalam rentang "3-20", atau campurannya.
+/// Koma selalu pemisah; desimal memakai titik.
+pub fn seconds(text: &str) -> Result<f64, String> {
+    let wrong = || format!("Isi jeda \"{}\" tidak dikenal. Contoh: 5, atau 3,5,9 untuk acak dari daftar, atau 3-20 untuk acak dalam rentang.", text.trim());
+    let number = |t: &str| t.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n.min(600.0)).ok_or_else(wrong);
+    let list = text
+        .split(',')
+        .map(|part| match part.split_once(['-', '–']) {
+            Some((a, b)) => Ok((number(a)?, number(b)?)),
+            None => number(part).map(|n| (n, n)),
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let (a, b) = list[random(list.len())];
+    let (low, high) = (a.min(b), a.max(b));
+    // Rentang dibagi per sepersepuluh detik.
+    let made = low + random(((high - low) * 10.0).round() as usize + 1) as f64 / 10.0;
+    Ok((made.min(high) * 100.0).round() / 100.0)
+}
+
 enum Part {
     Text(String),
     Any(Vec<String>),
@@ -97,6 +116,25 @@ fn tidy(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delay_is_fixed_or_drawn_from_a_list_or_range() {
+        let many = |text: &str| (0..400).map(|_| seconds(text).unwrap()).collect::<Vec<_>>();
+        assert!(many(" 2.5 ").iter().all(|n| *n == 2.5));
+        assert!(many("0").iter().all(|n| *n == 0.0));
+        assert!(many("9999").iter().all(|n| *n == 600.0));
+        let list = many("3,5, 6,9,11");
+        assert!([3.0, 5.0, 6.0, 9.0, 11.0].iter().all(|n| list.contains(n)) && list.iter().all(|n| [3.0, 5.0, 6.0, 9.0, 11.0].contains(n)));
+        for text in ["3-20", "20 - 3", "3–20"] {
+            let range = many(text);
+            assert!(range.iter().all(|n| (3.0..=20.0).contains(n)));
+            assert!(range.iter().any(|n| *n < 8.0) && range.iter().any(|n| *n > 15.0));
+        }
+        assert!(many("1, 5-6").iter().all(|n| *n == 1.0 || (5.0..=6.0).contains(n)));
+        for text in ["", "a", "3,", "3-", "-3", "3-5-7", "inf", "NaN"] {
+            assert!(seconds(text).is_err(), "{text}");
+        }
+    }
 
     #[test]
     fn choices_do_not_repeat_until_all_used() {

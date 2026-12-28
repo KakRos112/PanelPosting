@@ -190,6 +190,35 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 #steps li[aria-selected=true] { background: color-mix(in srgb, var(--blue) 20%, var(--card)); }
 #steps li.off span { opacity: .5; text-decoration: line-through; }
 #steps li.note { grid-template-columns: 26px 1fr; background: color-mix(in srgb, var(--amber) 12%, var(--card)); }
+/* Warna pemisah */
+[data-tone] { --tone: var(--amber); }
+[data-tone=oranye] { --tone: light-dark(#b4500b, #ff9f5c); }
+[data-tone=merah] { --tone: var(--red); }
+[data-tone=pink] { --tone: light-dark(#b0286f, #ff8cc6); }
+[data-tone=ungu] { --tone: light-dark(#6f3cc4, #b99bff); }
+[data-tone=biru] { --tone: var(--blue); }
+[data-tone=toska] { --tone: light-dark(#0b7280, #56d0dc); }
+[data-tone=hijau] { --tone: var(--green); }
+[data-tone=abu] { --tone: var(--dim); }
+/* Grup langkah */
+#steps li { position: relative; }
+#steps li.group { grid-template-columns: 26px 16px minmax(0, auto) 1fr 24px 30px; cursor: pointer; }
+#steps li.group > .icon { width: 13px; height: 13px; color: var(--tone); transition: transform .12s; }
+#steps li.group.shut > .icon { transform: rotate(-90deg); }
+#steps li.member { padding-left: 14px; }
+#steps .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: color-mix(in srgb, var(--tone) 70%, var(--card)); }
+@media (prefers-reduced-motion: reduce) { #steps li.group > .icon { transition: none; } }
+#steps li[data-tone] { background: color-mix(in srgb, var(--tone) 18%, var(--card)); }
+#steps li.group .name, #steps li[data-tone]:not(.group) span:last-of-type { color: color-mix(in srgb, var(--tone) 75%, var(--text)); font-weight: 600; }
+#steps li[data-tone]:hover { background: color-mix(in srgb, var(--tone) 26%, var(--card)); }
+#steps li[data-tone][aria-selected=true] { background: color-mix(in srgb, var(--tone) 36%, var(--card)); }
+#steps li.chosen, #steps li.chosen:hover { background: color-mix(in srgb, var(--blue) 30%, var(--card)); }
+#menu .icon[data-tone] { color: var(--tone); }
+.tones { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 12px; padding: 0 4px; }
+.tones input { appearance: none; width: 22px; height: 22px; margin: 0; border-radius: 50%; background: var(--tone); cursor: pointer; }
+.tones input:checked { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--tone); }
+.tones input:focus-visible { outline: 2px solid var(--text); outline-offset: 5px; }
+.tones input:disabled { opacity: .5; cursor: default; }
 #steps li.run { border-left-color: var(--blue); }
 #steps li.ok { border-left-color: var(--green); }
 #steps li.fail { border-left-color: var(--red); }
@@ -236,7 +265,7 @@ dialog p { margin: 0 0 12px; }
 #tip { position: fixed; z-index: 9; width: max-content; max-width: 280px; padding: 7px 10px; border-radius: 6px; background: #101318; color: #f1f3f6; border: 1px solid #454c58; font-size: 13px; pointer-events: none; overflow-wrap: anywhere; }
 #tip strong { display: block; }
 #tip strong:empty { display: none; }
-#tip span { color: #c3c9d3; }
+#tip span { color: #c3c9d3; white-space: pre-line; }
 
 dialog textarea { margin-bottom: 12px; }
 /* Template waktu di dialog jadwal */

@@ -357,8 +357,8 @@ impl Runner<'_> {
                 Ok(format!("Tombol {value}"))
             })(),
             "delay" => (|| {
-                let seconds: f64 = value.trim().replace(',', ".").parse().map_err(|_| "Isi jeda dengan angka detik.".to_string())?;
-                self.rest(Duration::from_secs_f64(if seconds.is_finite() { seconds.clamp(0.0, 600.0) } else { 0.0 }))?;
+                let seconds = crate::template::seconds(value)?;
+                self.rest(Duration::from_secs_f64(seconds))?;
                 Ok(format!("{seconds} detik"))
             })(),
             "halt" => return Ok(Done::Halt(if value.is_empty() { "Berhenti di sini.".into() } else { value.into() })),

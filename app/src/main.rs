@@ -214,7 +214,7 @@ fn add_task(app: Shared, name: String, from: String) -> Result<Data, String> {
             "bawaan" => store::starter(&d.kind()).1,
             id => d.task(id)?.steps.clone(),
         };
-        steps.iter_mut().for_each(|s| s.id = store::id());
+        store::renew(&mut steps);
         d.task = store::id();
         d.tasks.push(Task { id: d.task.clone(), name, kind: d.kind(), steps, ..Default::default() });
         Ok(())
@@ -1089,8 +1089,8 @@ fn hold(handle: &AppHandle, app: &App, account: &Account) -> Result<(), String> 
 
 /// Langkah Jeda: sisa detiknya dikabarkan ke tampilan, dan ikut berhenti selama tugas di-pause.
 fn nap(handle: &AppHandle, app: &App, account: &Account, id: &str, value: &str) -> Result<Done, String> {
-    let seconds: f64 = value.trim().replace(',', ".").parse().map_err(|_| "Isi jeda dengan angka detik.")?;
-    let mut left = Duration::from_secs_f64(if seconds.is_finite() { seconds.clamp(0.0, 600.0) } else { 0.0 });
+    let seconds = template::seconds(value)?;
+    let mut left = Duration::from_secs_f64(seconds);
     let mut told = 0;
     while !left.is_zero() {
         let now = left.as_secs_f64().ceil() as u64;

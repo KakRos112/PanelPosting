@@ -79,6 +79,8 @@ pub struct Step {
     /// Teks acuan di HP: dipilih sasaran yang paling dekat di bawahnya
     pub near: String,
     pub value: String,
+    /// Grup langkah: ID pemisah yang menjadi kepalanya. Kepala grup berisi ID-nya sendiri. Hanya untuk tampilan.
+    pub group: String,
     /// Detik
     pub timeout: f64,
     pub optional: bool,
@@ -213,6 +215,14 @@ pub fn sections(steps: &[Step]) -> Result<BTreeMap<usize, usize>, String> {
         Some(from) => Err(format!("Langkah {} belum punya \"Akhir bagian\".", from + 1)),
         None => Ok(ends),
     }
+}
+
+/// Beri ID baru ke semua langkah salinan, dan arahkan grupnya ke kepala yang baru.
+pub fn renew(steps: &mut [Step]) {
+    let old: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
+    steps.iter_mut().for_each(|s| s.id = id());
+    let new: BTreeMap<String, String> = old.into_iter().zip(steps.iter().map(|s| s.id.clone())).filter(|(old, _)| !old.is_empty()).collect();
+    steps.iter_mut().for_each(|s| s.group = new.get(&s.group).cloned().unwrap_or_default());
 }
 
 /// Isi langkah "Jendela Chrome" yang menampilkan jendelanya. Selain ini berarti menyembunyikan.

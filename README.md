@@ -35,7 +35,9 @@ Perlu Windows 10/11, Google Chrome, [Rust](https://rustup.rs), dan Node.js (hany
 - Ikon gembok mengunci langkah tugas ini. Tugas terkunci tetap bisa dijalankan, tetapi tidak bisa diubah atau dihapus.
 - Ikon mata di baris langkah menandai elemen sasarannya di Chrome selama 4 detik, tanpa mengkliknya.
 - Isian detik (Jeda dan Batas menunggu): panah atas/bawah mengubah 0.1 detik, dengan Shift 1 detik.
-- **Pemisah** hanya penanda kelompok dan tidak dijalankan.
+- **Jeda** bisa acak: `3,5,9` memilih salah satu, `3-20` memilih angka di antaranya, dan `5,10-15` gabungan keduanya. Diundi ulang tiap kali langkahnya berjalan. Desimal memakai titik, misalnya `2.5`. Paling lama 600 detik.
+- **Grup**: pilih beberapa langkah dengan Ctrl+klik (atau Shift+klik untuk rentang), lalu klik kanan **Buat grup**. Klik nama grup untuk menutup atau membuka isinya, ikon pensil untuk mengganti nama dan warnanya. Menyeret grup membawa semua isinya, dan langkah yang diseret ke tengah grup ikut masuk. **Bubarkan grup** tidak menghapus langkahnya. Grup hanya soal tampilan: langkahnya tetap berjalan berurutan, juga saat grupnya ditutup.
+- **Pemisah** hanya penanda kelompok dan tidak dijalankan. Klik kanan untuk menambahkannya di bawah langkah mana pun. Warnanya dipilih di isiannya, atau lewat klik kanan **Warna pemisah**.
 
 ## Konten dari Excel
 

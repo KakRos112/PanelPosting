@@ -1,6 +1,6 @@
 //! Ekspor dan impor tugas lewat file JSON. Isinya hanya nama, jenis, dan langkah; akun, caption, dan jadwal tidak ikut.
 
-use crate::store::{self, Data, Step, Task};
+use crate::store::{self, Data, Task};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use windows::core::{HSTRING, PCWSTR};
@@ -59,9 +59,8 @@ pub fn unpack(data: &mut Data, text: &str) -> Result<Vec<[String; 2]>, String> {
         task.id = store::id();
         task.locked = false;
         task.renew();
-        for step in &mut task.steps {
-            *step = Step { id: store::id(), timeout: step.timeout.clamp(0.1, 1800.0), ..step.clone() };
-        }
+        store::renew(&mut task.steps);
+        task.steps.iter_mut().for_each(|s| s.timeout = s.timeout.clamp(0.1, 1800.0));
         made.push(task);
     }
     // Buka tugas barunya bila cocok dengan akun yang sedang dipilih.
@@ -134,6 +133,7 @@ unsafe fn dialog(owner: HWND, name: &HSTRING) -> windows::core::Result<Option<Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Step;
 
     fn data() -> Data {
         let task = |id: &str, kind: &str, steps| Task { id: id.into(), name: "Unggah".into(), kind: kind.into(), locked: true, steps };
@@ -155,6 +155,18 @@ mod tests {
         assert_eq!(bare(&d.tasks[1]), bare(&d.tasks[3]));
         assert!(d.tasks[1].steps.iter().all(|s| d.tasks[3].steps.iter().all(|n| n.id != s.id)));
         assert_eq!(unpack(&mut d, &text).unwrap()[0][0], "Unggah (3)");
+    }
+
+    #[test]
+    fn copied_groups_point_at_their_own_header() {
+        let mut d = data();
+        let step = |id: &str, action: &str, group: &str| Step { id: id.into(), action: action.into(), group: group.into(), ..Default::default() };
+        d.tasks[0].steps = vec![step("g", "note", "g"), step("x", "click", "g"), step("y", "click", ""), step("z", "click", "hilang")];
+        let text = pack(&[&d.tasks[0]]).unwrap();
+        unpack(&mut d, &text).unwrap();
+        let steps = &d.tasks[2].steps;
+        assert_ne!(steps[0].id, "g");
+        assert_eq!(steps.iter().map(|s| s.group.clone()).collect::<Vec<_>>(), [steps[0].id.clone(), steps[0].id.clone(), String::new(), String::new()]);
     }
 
     #[test]

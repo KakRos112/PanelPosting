@@ -2409,6 +2409,65 @@ function render() {
   drawEditor();
 }
 
+/** Grup langkah: kepalanya pemisah yang `group`-nya berisi ID-nya sendiri, anggotanya berada tepat di bawahnya. Urutan jalannya tidak berubah. */
+const isGroup = (step) => step?.action === 'note' && !!step.group && step.group === step.id;
+const headOf = (step) => (step?.group ? steps().find((s) => s.id === step.group) : undefined);
+/** Posisi kepala grup dan posisi setelah anggota terakhirnya. */
+function span(id) {
+  const from = steps().findIndex((s) => s.id === id);
+  let to = from + 1;
+  while (to < steps().length && steps()[to].group === id) to++;
+  return [from, to];
+}
+/** Lepaskan anggota yang tidak lagi menyambung dengan kepala grupnya. */
+function tidyGroups(list) {
+  let now = '';
+  for (const step of list) {
+    if (isGroup(step)) now = step.id;
+    else if (!step.group || step.group !== now) now = step.group = '';
+  }
+}
+/** Grup yang sedang ditutup. Hanya soal tampilan, jadi disimpan di WebView, bukan di tugasnya. */
+const FOLDED = 'grup-tutup';
+const folded = new Set(JSON.parse(localStorage.getItem(FOLDED) || '[]'));
+function fold(id, shut = !folded.has(id)) {
+  if (shut) folded.add(id);
+  else folded.delete(id);
+  const known = new Set(data.tasks.flatMap((t) => t.steps.map((s) => s.id)));
+  localStorage.setItem(FOLDED, JSON.stringify([...folded].filter((x) => known.has(x))));
+  // Langkah yang isiannya terbuka tidak boleh ikut hilang dari daftar.
+  if (shut && steps()[at()]?.group === id && selected !== id) selected = null;
+  drawSteps();
+  drawEditor();
+}
+const tucked = (step) => !!step.group && !isGroup(step) && folded.has(step.group);
+
+/** Langkah yang dipilih bersama lewat Ctrl+klik atau Shift+klik. Kosong berarti hanya `selected`. */
+const chosen = new Set();
+function choose(id, range) {
+  const all = steps();
+  if (!chosen.size && selected) chosen.add(selected);
+  if (range && chosen.size) {
+    const [a, b] = [all.findIndex((s) => chosen.has(s.id)), all.findIndex((s) => s.id === id)];
+    for (const step of all.slice(Math.min(a, b), Math.max(a, b) + 1)) chosen.add(step.id);
+  } else if (chosen.has(id)) chosen.delete(id);
+  else chosen.add(id);
+  drawSteps();
+  if (!busy) notice(chosen.size ? `${chosen.size} langkah dipilih. Klik kanan untuk membuat grup, atau Escape untuk batal.` : IDLE);
+}
+function unchoose() {
+  if (!chosen.size) return;
+  chosen.clear();
+  drawSteps();
+  if (!busy) clearNotice();
+}
+/** Yang dikenai perintah: semua yang dipilih bersama, satu grup utuh, atau satu langkah. */
+function targets() {
+  if (chosen.size) return steps().filter((s) => chosen.has(s.id));
+  const step = steps()[at()];
+  return isGroup(step) ? steps().slice(...span(step.id)) : step ? [step] : [];
+}
+
 /** Langkah di antara Bila muncul dan Akhir bagian. */
 function inside(index) {
   const above = steps().slice(0, index).findLast((s) => ['if', 'endif'].includes(s.action));
@@ -2418,6 +2477,7 @@ function inside(index) {
 function drawSteps() {
   const list = $('steps');
   const top = list.scrollTop;
+  for (const id of chosen) if (!steps().some((s) => s.id === id)) chosen.delete(id);
   list.replaceChildren(...steps().map(row));
   if (!steps().length) list.append(el('li', { className: 'empty note', textContent: '' }, el('span'), el('span', { textContent: 'Belum ada langkah. Klik Tambah langkah.' })));
   list.scrollTop = top;
@@ -2426,14 +2486,62 @@ function drawSteps() {
 
 /** Sisa waktu langkah Jeda yang sedang berjalan: { id, seconds }. */
 let countdown = null;
+/** Arti isian Jeda, dan apakah isiannya salah. Aturannya sama dengan `seconds` di template.rs. */
+function delayText(value) {
+  if (value.includes('{{')) return ['', false];
+  const list = value.split(',').map((part) => part.split(/[-–]/).map((t) => (/^\s*\d*\.?\d+\s*$/.test(t) ? Math.min(600, Number(t)) : NaN)));
+  if (list.some((p) => p.length > 2 || p.some(Number.isNaN))) return ['Isian ini tidak dikenal, jadi langkahnya akan gagal.', true];
+  const names = list.map(([a, b = a]) => (a === b ? `${a}` : `${Math.min(a, b)} sampai ${Math.max(a, b)}`));
+  if (names.length === 1 && list[0].length === 1) return [`Selalu ${names[0]} detik.`, false];
+  return [`Acak tiap kali berjalan: ${names.length > 1 ? `${names.slice(0, -1).join(', ')} atau ${names.at(-1)}` : names[0]} detik.`, false];
+}
 const clockLeft = (seconds) => (seconds < 60 ? `${seconds} dtk` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
 
+/** Warna pemisah, disimpan di `value` langkahnya supaya ikut tersalin dan terekspor. Yang lama kosong, berarti kuning. */
+const TONES = { kuning: 'Kuning', oranye: 'Oranye', merah: 'Merah', pink: 'Merah muda', ungu: 'Ungu', biru: 'Biru', toska: 'Toska', hijau: 'Hijau', abu: 'Abu-abu' };
+const toneOf = (step) => (Object.hasOwn(TONES, step.value) ? step.value : 'kuning');
+function askTone(x, y) {
+  const now = toneOf(steps()[at()]);
+  menu(x, y, Object.entries(TONES).map(([key, name]) => [name, () => arrange((list) => (list[at()].value = key)), false, 'circle', key === now]));
+  $('menu').querySelectorAll('button .icon').forEach((node, i) => (node.dataset.tone = Object.keys(TONES)[i]));
+}
+
+/** Kepala grup: panah, nama, jumlah langkah, dan keadaan isinya saat grupnya ditutup. */
+function groupRow(step, index) {
+  const [from, to] = span(step.id);
+  const inner = steps().slice(from + 1, to).filter((s) => s.action !== 'note');
+  const shut = folded.has(step.id);
+  const states = inner.map((s) => results[s.id]?.state);
+  const now = ['run', 'fail', 'stop', 'halt'].find((s) => states.includes(s)) ?? (inner.length && states.every((s) => ['ok', 'skip'].includes(s)) ? 'ok' : '');
+  const result = el('span', { className: 'result' });
+  if (shut && now) {
+    result.append(icon(MARK[now]));
+    result.setAttribute('role', 'img');
+    hint(result, RESULT[now], inner.find((s) => results[s.id]?.state === now)?.label ?? '');
+  }
+  const edit = hint(el('button', { type: 'button', className: 'edit', tabIndex: -1, onclick: () => {
+    unchoose();
+    select(step.id);
+  } }, icon('pencil-simple')), 'Ubah grup', 'Ganti nama dan warna grup ini.');
+  const li = el('li', { className: `note group ${shut ? `shut ${now}` : ''} ${inner.length && inner.every((s) => s.off) ? 'off' : ''} ${chosen.has(step.id) ? 'chosen' : ''}` },
+    el('span', { className: 'dim', textContent: index + 1 }), icon('caret-down'),
+    hint(el('span', { className: 'name', textContent: step.label || 'Grup' }), step.label || 'Grup', shut ? 'Klik untuk membuka isinya.' : 'Klik untuk menutup isinya.'),
+    el('span', { className: 'dim', textContent: `${inner.length} langkah` }), result, el('div', { className: 'acts' }, edit));
+  li.dataset.tone = toneOf(step);
+  li.dataset.id = step.id;
+  li.setAttribute('role', 'option');
+  li.setAttribute('aria-expanded', !shut);
+  li.setAttribute('aria-selected', step.id === selected);
+  return li;
+}
+
 function row(step, index) {
+  if (isGroup(step)) return groupRow(step, index);
   const state = results[step.id]?.state || '';
   const note = ['note', 'endif'].includes(step.action);
   const need = !state && needsTarget(step);
   const name = step.label || (step.action === 'app' && appName(step.value) ? `Buka ${appName(step.value)}` : acts()[step.action]?.[0] ?? step.action);
-  const li = el('li', { className: `${state} ${step.off ? 'off' : ''} ${need ? 'need' : ''} ${note ? 'note' : ''} ${inside(index) ? 'inside' : ''}` },
+  const li = el('li', { className: `${state} ${step.off ? 'off' : ''} ${need ? 'need' : ''} ${note ? 'note' : ''} ${inside(index) ? 'inside' : ''} ${step.group ? 'member' : ''} ${chosen.has(step.id) ? 'chosen' : ''}`, hidden: tucked(step) },
     el('span', { className: 'dim', textContent: index + 1 }));
   if (!note) li.append(hint(el('span', { className: 'dim kind', role: 'img' }, icon(KIND[step.action] || 'minus')), acts()[step.action]?.[0] ?? step.action, about(step.action)));
   li.append(note ? el('span', { textContent: name }) : hint(el('span', { textContent: name }), name, step.off ? 'Dimatikan, jadi dilewati saat dijalankan.' : step.target || step.value));
@@ -2452,6 +2560,12 @@ function row(step, index) {
     const look = acts()[step.action]?.[1] ? [hint(el('button', { type: 'button', tabIndex: -1, disabled: busy, onclick: () => showStep(step) }, icon('eye')), `Tunjukkan di ${DEVICE()}`, onPhone() ? 'Membekukan tab Layar HP dan menandai elemen langkah ini, tanpa mengetuknya.' : 'Menandai elemen langkah ini di halaman selama 4 detik, tanpa mengkliknya.')] : [];
     if (step.action === 'window') look.push(hint(el('span', { className: 'dim kind', role: 'img' }, icon('lock-key')), 'Tetap di langkah 1', 'Jendela Chrome berlaku sejak tugas dimulai, jadi tidak bisa dipindah. Bisa dimatikan atau dihapus lewat klik kanan.'));
     li.append(result, el('div', { className: 'acts' }, ...look, act('play', 'Coba langkah ini', 'Menjalankan satu langkah ini saja. Klik kanan untuk menjalankan dari sini sampai selesai.')));
+  }
+  if (step.action === 'note') li.dataset.tone = toneOf(step);
+  if (step.group) {
+    const stripe = el('i', { className: 'stripe' });
+    stripe.dataset.tone = toneOf(headOf(step) ?? step);
+    li.append(stripe);
   }
   li.dataset.id = step.id;
   li.setAttribute('role', 'option');
@@ -2476,6 +2590,8 @@ function stepButtons() {
 }
 
 function select(id) {
+  const step = steps().find((s) => s.id === id);
+  if (step && tucked(step)) fold(step.group, false);
   if (selected === id) return;
   selected = id;
   drawSteps();
@@ -2489,9 +2605,10 @@ function closeEditor() {
   if (inside) $('steps').focus({ preventScroll: true });
 }
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || event.defaultPrevented || !selected || view.still || logOpen() || document.querySelector('dialog[open]')) return;
+  if (event.key !== 'Escape' || event.defaultPrevented || !(selected || chosen.size) || view.still || logOpen() || document.querySelector('dialog[open]')) return;
   event.preventDefault();
-  closeEditor();
+  if (chosen.size) unchoose();
+  else closeEditor();
 });
 
 /** Jendela Chrome berlaku sejak tugas dimulai, jadi hanya ada satu dan selalu di langkah 1. */
@@ -2506,29 +2623,136 @@ function arrange(edit, next = selected) {
   remember();
   edit(steps());
   pin(steps());
+  tidyGroups(steps());
+  if (chosen.size && !busy) clearNotice();
+  chosen.clear();
   selected = next;
   later('steps');
   render();
 }
 const fresh = (step) => ({ ...step, id: crypto.randomUUID() });
-const blank = () => fresh({ label: '', action: 'click', by: onPhone() ? 'text' : 'xpath', target: '', near: '', value: '', timeout: 20, optional: false, off: false });
+const blank = () => fresh({ group: '', label: '', action: 'click', by: onPhone() ? 'text' : 'xpath', target: '', near: '', value: '', timeout: 20, optional: false, off: false });
 
-function insert(step) {
-  if (step.action === 'window' && steps().some((s) => s.action === 'window')) return notice('Tugas ini sudah punya langkah Jendela Chrome.', 'fail');
-  arrange((list) => list.splice(at() < 0 ? list.length : at() + 1, 0, step), step.id);
+/** Sisipkan di bawah yang terpilih. Di dalam grup, langkahnya ikut grup itu; grup baru selalu di luar grup lain. */
+function insert(...made) {
+  if (made.some((s) => s.action === 'window') && steps().some((s) => s.action === 'window')) return notice('Tugas ini sudah punya langkah Jendela Chrome.', 'fail');
+  const above = chosen.size ? targets().at(-1) : steps()[at()];
+  let to = above ? steps().indexOf(above) + 1 : steps().length;
+  if (above?.group) {
+    if (made.some(isGroup) || (isGroup(above) && folded.has(above.id))) to = span(above.group)[1];
+    else for (const step of made) step.group = above.group;
+  }
+  arrange((list) => list.splice(to, 0, ...made), made[0].id);
 }
+/** Salinan dengan ID baru. Anggota tetap ikut grupnya hanya bila kepalanya ikut disalin. */
+function clones(list) {
+  const ids = new Map(list.map((s) => [s.id, crypto.randomUUID()]));
+  const heads = new Set(list.filter(isGroup).map((s) => s.id));
+  return list.map((s) => ({ ...s, id: ids.get(s.id), group: heads.has(s.group) ? ids.get(s.group) : '' }));
+}
+function drop(gone) {
+  if (!gone.length) return;
+  const last = steps().indexOf(gone.at(-1));
+  const next = steps()[last + 1] || steps().slice(0, last).findLast((s) => !gone.includes(s));
+  arrange((list) => list.splice(0, list.length, ...list.filter((s) => !gone.includes(s))), next && !isGroup(next) && !tucked(next) ? next.id : null);
+}
+/** Hapus yang terpilih. Untuk kepala grup hanya grupnya yang dibubarkan; langkah di dalamnya tetap ada. */
 function remove() {
+  const step = steps()[at()];
+  drop(!chosen.size && isGroup(step) ? [step] : targets());
+}
+/** Kumpulkan langkah yang dipilih ke grup baru, tanpa mengubah urutannya. */
+function makeGroup() {
+  const list = targets().filter((s) => s.action !== 'window');
+  const refuse = (text) => notice(text, 'fail');
+  if (!list.length) return refuse('Langkah Jendela Chrome selalu di langkah 1, jadi tidak bisa masuk grup.');
+  const taken = list.find((s) => s.group);
+  if (taken) return refuse(`Langkah ${steps().indexOf(taken) + 1} sudah berada di grup "${headOf(taken)?.label || 'Grup'}". Keluarkan dulu, atau bubarkan grupnya.`);
+  const from = steps().indexOf(list[0]);
+  const gap = steps().slice(from, steps().indexOf(list.at(-1))).find((s) => !list.includes(s));
+  if (gap) return refuse(`Langkah ${steps().indexOf(gap) + 1} di antaranya belum dipilih. Isi grup harus berurutan, supaya urutan jalannya tidak berubah.`);
+  const heads = steps().filter(isGroup);
+  const head = { ...blank(), action: 'note', label: `Fase ${heads.length + 1}` };
+  head.group = head.id;
+  head.value = Object.keys(TONES).find((tone) => !heads.some((s) => toneOf(s) === tone)) ?? 'kuning';
+  arrange((all) => {
+    for (const step of list) step.group = head.id;
+    all.splice(from, 0, head);
+  }, head.id);
+  $('editor').querySelector('input')?.select();
+}
+/** Grup yang bisa dimasuki langkah ini tanpa pindah tempat: yang berakhir tepat di atasnya, atau mulai tepat di bawahnya. */
+function groupBeside() {
+  const [index, step] = [at(), steps()[at()]];
+  if (!step || step.group || step.action === 'window') return null;
+  const [above, below] = [steps()[index - 1], steps()[index + 1]];
+  return headOf(above) ?? (isGroup(below) ? below : null);
+}
+/** Pindahkan langkah dari `from` ke celah `to`, menjadi anggota `group`. */
+function putStep(all, from, to, group) {
+  const [step] = all.splice(from, 1);
+  step.group = group;
+  all.splice(to > from ? to - 1 : to, 0, step);
+}
+function joinGroup(head) {
   const index = at();
-  if (index < 0) return;
-  const next = steps()[index + 1] || steps()[index - 1];
-  arrange((list) => list.splice(index, 1), next?.id ?? null);
+  const from = steps().indexOf(head);
+  arrange((all) => (from > index ? putStep(all, index, from + 1, head.id) : (all[index].group = head.id)));
+}
+/** Hanya anggota pertama dan terakhir yang bisa keluar tanpa mengubah urutan langkah lain. */
+function canLeave() {
+  const [from, to] = span(steps()[at()].group);
+  return at() === from + 1 || at() === to - 1;
+}
+function leaveGroup() {
+  const index = at();
+  const [from, to] = span(steps()[index].group);
+  arrange((all) => putStep(all, index, index === to - 1 ? to : from, ''));
+}
+/** Alt+panah: satu langkah masuk, melewati, atau keluar dari grup sedikit demi sedikit; kepala grup membawa isinya. */
+function shift(by) {
+  const all = steps();
+  const index = at();
+  const step = all[index];
+  if (pinned(index)) return;
+  if (isGroup(step)) {
+    const [from, to] = span(step.id);
+    const beside = all[by < 0 ? from - 1 : to];
+    if (!beside || (by < 0 && pinned(from - 1))) return;
+    const edge = beside.group ? span(beside.group) : [from - 1, to + 1];
+    return arrange((list) => {
+      const block = list.splice(from, to - from);
+      list.splice(by < 0 ? edge[0] : edge[1] - block.length, 0, ...block);
+    });
+  }
+  const beside = all[index + by];
+  if (step.group) {
+    if (beside?.group === step.group && !isGroup(beside)) return arrange((list) => putStep(list, index, by < 0 ? index - 1 : index + 2, step.group));
+    return leaveGroup();
+  }
+  if (!beside || (by < 0 && pinned(index - 1))) return;
+  if (!beside.group) return arrange((list) => putStep(list, index, by < 0 ? index - 1 : index + 2, ''));
+  const [from, to] = span(beside.group);
+  if (folded.has(beside.group)) return arrange((list) => putStep(list, index, by < 0 ? from : to, ''));
+  joinGroup(all[from]);
+}
+/** Pemisah baru di bawah langkah terpilih, siap diberi nama. */
+function divide() {
+  insert({ ...blank(), action: 'note' });
+  $('editor').querySelector('input')?.focus();
 }
 const commands = {
-  copy: () => (clipboard = { ...steps()[at()] }),
-  paste: () => clipboard && insert(fresh(clipboard)),
-  duplicate: () => insert(fresh(steps()[at()])),
-  toggle: () => arrange((list) => (list[at()].off = !list[at()].off)),
+  copy: () => (clipboard = structuredClone(targets())),
+  // Sebelum ada grup, papan salinnya berisi satu langkah saja.
+  paste: () => clipboard && insert(...clones([clipboard].flat())),
+  duplicate: () => insert(...clones(targets())),
+  toggle: () => {
+    const off = !allOff();
+    const list = targets();
+    arrange(() => list.forEach((s) => (s.off = off && !isGroup(s))));
+  },
 };
+const allOff = () => targets().filter((s) => !isGroup(s)).every((s) => s.off);
 
 $('addStep').onclick = () => insert(blank());
 $('steps').oncontextmenu = (event) => {
@@ -2536,19 +2760,66 @@ $('steps').oncontextmenu = (event) => {
   // Tombol menu di keyboard mengenai daftar, bukan barisnya.
   const id = event.target.closest('li')?.dataset.id || selected;
   if (!id) return;
+  const { clientX: x, clientY: y } = event;
+  const power = (what) => [`${allOff() ? 'Nyalakan' : 'Matikan'}${what}`, commands.toggle, locked(), allOff() ? 'eye' : 'eye-slash'];
+  if (chosen.size && (chosen.has(id) || !event.target.closest('li'))) {
+    const many = `${chosen.size} langkah`;
+    return menu(x, y, [
+      [`Buat grup dari ${many}`, makeGroup, locked(), 'folder-open'],
+      null,
+      [`Duplikat ${many}`, commands.duplicate, locked(), 'copy'],
+      [`Salin ${many}`, commands.copy, false, 'copy'],
+      null,
+      power(` ${many}`),
+      [`Hapus ${many}`, remove, locked(), 'trash'],
+      null,
+      ['Batal pilih', unchoose, false, 'x'],
+    ]);
+  }
+  unchoose();
   select(id);
   const step = steps()[at()];
+  if (isGroup(step)) {
+    const shut = folded.has(id);
+    return menu(x, y, [
+      [shut ? 'Buka grup' : 'Tutup grup', () => fold(id), false, 'caret-down'],
+      ['Jalankan dari sini', () => run(at(), false), busy, 'fast-forward'],
+      null,
+      ['Ubah nama grup', () => $('editor').querySelector('input')?.select(), locked(), 'pencil-simple'],
+      ['Warna grup', () => askTone(x, y), locked(), 'circle'],
+      ['Tambah langkah di grup', () => {
+        fold(id, false);
+        insert(blank());
+      }, locked(), 'plus'],
+      null,
+      ['Duplikat grup', commands.duplicate, locked(), 'copy'],
+      ['Salin grup', commands.copy, false, 'copy'],
+      ['Tempel di bawah', commands.paste, !clipboard || locked(), 'clipboard-text'],
+      null,
+      power(' isi grup'),
+      ['Bubarkan grup', remove, locked(), 'arrows-out-simple', false, '', 'Langkah di dalamnya tetap ada.'],
+      ['Hapus grup dan isinya', () => drop(targets()), locked(), 'trash'],
+    ]);
+  }
   const still = busy || ['note', 'endif'].includes(step.action);
+  const beside = groupBeside();
   menu(event.clientX, event.clientY, [
     ['Coba langkah ini', () => run(at(), true), still, 'play'],
     ['Jalankan dari sini', () => run(at(), false), still, 'fast-forward'],
     null,
     ['Tambah di bawah', () => insert(blank()), locked(), 'plus'],
+    ['Tambah pemisah di bawah', divide, locked(), 'minus'],
+    ...(step.action === 'note' ? [['Warna pemisah', () => askTone(event.clientX, event.clientY), locked(), 'circle']] : []),
     ['Duplikat', commands.duplicate, locked(), 'copy'],
     ['Salin', commands.copy, false, 'copy'],
     ['Tempel di bawah', commands.paste, !clipboard || locked(), 'clipboard-text'],
     null,
-    [step.off ? 'Nyalakan' : 'Matikan', commands.toggle, locked(), step.off ? 'eye' : 'eye-slash'],
+    step.group
+      ? ['Keluarkan dari grup', leaveGroup, locked() || !canLeave(), 'arrows-out-simple', false, '', canLeave() ? 'Langkahnya tetap ada, tepat di luar grup.' : 'Hanya langkah pertama atau terakhir di grup, supaya urutannya tidak berubah. Yang di tengah bisa diseret keluar.']
+      : ['Buat grup', makeGroup, locked() || step.action === 'window', 'folder-open', false, '', 'Untuk beberapa langkah sekaligus, pilih dulu dengan Ctrl+klik atau Shift+klik.'],
+    ...(beside ? [[`Masukkan ke grup "${beside.label || 'Grup'}"`, () => joinGroup(beside), locked(), 'arrows-in-simple']] : []),
+    null,
+    power(''),
     ['Hapus', remove, locked(), 'trash'],
   ]);
 };
@@ -2562,10 +2833,11 @@ $('steps').onkeydown = (event) => {
     return select(steps()[0].id);
   }
   const act = event.ctrlKey ? { c: commands.copy, v: commands.paste, d: commands.duplicate }[key] : key === 'delete' && remove;
-  if (move && event.altKey) {
-    const to = index + move;
-    if (to >= 0 && to < steps().length && !pinned(index) && !pinned(to)) arrange((list) => list.splice(to, 0, ...list.splice(index, 1)));
-  } else if (move) select(steps()[index + move]?.id ?? selected);
+  if (move && event.altKey) shift(move);
+  else if (move) {
+    unchoose();
+    select((move > 0 ? steps().slice(index + 1).find((s) => !tucked(s)) : steps().slice(0, index).findLast((s) => !tucked(s)))?.id ?? selected);
+  } else if (isGroup(steps()[index]) && ['enter', ' ', 'arrowleft', 'arrowright'].includes(key)) fold(selected, { arrowleft: true, arrowright: false }[key]);
   else if (act) act();
   else return;
   event.preventDefault();
@@ -2575,11 +2847,18 @@ $('steps').onkeydown = (event) => {
 $('steps').onpointerdown = (event) => {
   const id = event.target.closest('li')?.dataset.id;
   if (!id || event.button !== 0 || event.target.closest('button')) return;
-  const open = selected === id;
-  select(id);
   const list = $('steps');
+  if (event.ctrlKey || event.shiftKey) {
+    choose(id, event.shiftKey);
+    return list.focus({ preventScroll: true });
+  }
+  unchoose();
+  const open = selected === id;
+  // Klik di kepala grup membuka atau menutup isinya; nama dan warnanya diubah lewat ikon pensil.
+  const head = isGroup(steps().find((s) => s.id === id));
+  if (!head) select(id);
   list.focus({ preventScroll: true });
-  const fixed = locked() || pinned(at());
+  const fixed = locked() || pinned(steps().findIndex((s) => s.id === id));
   const start = event.clientY;
   let to = null;
   const rows = () => [...list.children];
@@ -2589,12 +2868,14 @@ $('steps').onpointerdown = (event) => {
     const box = list.getBoundingClientRect();
     if (e.clientY < box.top + 20) list.scrollTop -= 12;
     if (e.clientY > box.bottom - 20) list.scrollTop += 12;
-    to = rows().findIndex((li) => e.clientY < li.getBoundingClientRect().top + li.offsetHeight / 2);
+    to = rows().findIndex((li) => !li.hidden && e.clientY < li.getBoundingClientRect().top + li.offsetHeight / 2);
     if (to < 0) to = steps().length;
     if (pinned(to)) to = 1;
+    // Grup tidak bisa masuk ke dalam grup lain.
+    if (head && steps()[to]?.group && !isGroup(steps()[to])) to = span(steps()[to].group)[1];
     clear();
     if (to < steps().length) rows()[to].classList.add('drop-before');
-    else rows().at(-1).classList.add('drop-after');
+    else rows().findLast((li) => !li.hidden).classList.add('drop-after');
   };
   const end = (apply) => {
     window.removeEventListener('pointermove', move);
@@ -2603,12 +2884,26 @@ $('steps').onpointerdown = (event) => {
     window.removeEventListener('keydown', escape, true);
     clear();
     const from = steps().findIndex((s) => s.id === id);
-    if (!apply || to === null || to === from || to === from + 1) return;
-    arrange((all) => all.splice(to > from ? to - 1 : to, 0, ...all.splice(from, 1)));
+    if (!apply || to === null || from < 0) return;
+    if (head) {
+      const [, last] = span(id);
+      if (to >= from && to <= last) return;
+      return arrange((all) => {
+        const block = all.splice(from, last - from);
+        all.splice(to > from ? to - block.length : to, 0, ...block);
+      });
+    }
+    if (to === from || to === from + 1) return;
+    // Di tengah grup berarti ikut grup itu. Di ujung bawahnya, hanya yang memang anggotanya yang tetap di dalam.
+    const [above, below] = [steps()[to - 1], steps()[to]];
+    const group = below?.group && !isGroup(below) ? below.group : above?.group && !folded.has(above.group) && (isGroup(above) || above.group === steps()[from].group) ? above.group : '';
+    arrange((all) => putStep(all, from, to, group));
   };
   const up = (e) => {
     end(true);
-    if (open && selected === id && to === null && Math.abs(e.clientY - start) < 5) closeEditor();
+    if (to !== null || Math.abs(e.clientY - start) >= 5) return;
+    if (head) fold(id);
+    else if (open && selected === id) closeEditor();
   };
   const cancel = () => end(false);
   const escape = (e) => {
@@ -2636,9 +2931,12 @@ function drawEditor() {
     // Langkah baru belum punya nama; ketiga aksi ini tidak perlu isian lain.
     if (key === 'action' && ['product', 'close', 'home', 'window', 'wake'].includes(value) && !step.label.trim()) step.label = acts()[value][0];
     if (key === 'action' && value === 'window') Object.assign(step, { value: 'Sembunyikan' });
-    if (key === 'action' && ['app', 'close'].includes(value)) step.value = '';
+    if (key === 'action' && (['app', 'close', 'note'].includes(value) || step.action === 'note')) step.value = '';
     step[key] = value;
-    if (key === 'action' && value === 'window') pin(steps());
+    if (key === 'action' && value === 'window') {
+      pin(steps());
+      tidyGroups(steps());
+    }
     // Yang gagal baru saja diperbaiki, jadi pesannya tidak berlaku lagi.
     if (!busy && results[step.id]?.state === 'fail') clearNotice();
     delete results[step.id];
@@ -2673,7 +2971,8 @@ function drawEditor() {
   /** Angka desimal: panah mengubah 0.1, dengan Shift 1. `store` menerima teks yang sudah berubah. */
   const number = (label, key, min, max, store) => input(label, key, { inputMode: 'decimal', oninput: (e) => store(e.target.value), onkeydown: (e) => {
     const by = { ArrowUp: 1, ArrowDown: -1 }[e.key];
-    const now = Number(e.target.value.trim().replace(',', '.'));
+    // Di Jeda koma memisahkan pilihan acak, jadi panah hanya mengubah angka tunggal.
+    const now = Number(step.action === 'delay' && key === 'value' ? e.target.value : e.target.value.trim().replace(',', '.'));
     if (!by || Number.isNaN(now)) return;
     e.preventDefault();
     const next = Math.min(max, Math.max(min, now + by * (e.shiftKey ? 1 : 0.1)));
@@ -2689,7 +2988,8 @@ function drawEditor() {
   const least = step.action === 'publish' ? 90 : 0.1;
   if (failed) extra.push(el('p', { className: 'error', textContent: failed }));
   extra.push(hint(el('button', { type: 'button', className: 'only shut', onclick: closeEditor }, icon('x')), 'Tutup isian', 'Perubahan sudah tersimpan sendiri. Klik lagi langkahnya atau tekan Escape juga menutup.'));
-  parts.push(el('div', { className: 'pair' }, explained('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]])), about, (k) => KIND[k], (k) => k === 'window' && step.action !== k && steps().some((s) => s.action === k)), input('Nama langkah', 'label')));
+  if (isGroup(step)) parts.push(input('Nama grup', 'label'));
+  else parts.push(el('div', { className: 'pair' }, explained('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]])), about, (k) => KIND[k], (k) => k === 'window' && step.action !== k && steps().some((s) => s.action === k)), input('Nama langkah', 'label')));
   if (needs) {
     const pick = hint(el('button', { type: 'button', className: 'only', disabled: busy, onclick: () => pickFor(step) }, icon('crosshair')),
       `Pilih di ${DEVICE()}`, onPhone() ? 'Klik tombol ini, lalu klik elemennya di tab Layar HP. HP tidak ikut terketuk.' : 'Klik tombol ini, lalu klik elemennya di jendela Chrome. Sasarannya terisi sendiri.');
@@ -2711,8 +3011,33 @@ function drawEditor() {
     })), el('p', { className: 'hint', textContent: step.action === 'publish' ? 'Begitu postingnya terbukti berhasil, panel langsung lanjut tanpa menunggu habis. Kalau waktunya habis, statusnya Perlu dicek.' : NUDGE }));
     if (onPhone() && step.by !== 'point') parts.push(input('Paling dekat di bawah teks (boleh kosong)', 'near'));
   }
+  if (step.action === 'note') {
+    const now = toneOf(step);
+    parts.push(el('div', { className: 'field' }, 'Warna', el('div', { className: 'tones', role: 'radiogroup', ariaLabel: isGroup(step) ? 'Warna grup' : 'Warna pemisah' }, ...Object.entries(TONES).map(([key, name]) => {
+      const node = hint(el('input', { type: 'radio', name: 'tone', value: key, checked: key === now, onchange: () => save('value', key) }), name);
+      node.dataset.tone = key;
+      return node;
+    }))));
+  }
   if (step.action === 'delay') {
-    parts.push(number(valueLabel, 'value', 0, 600, (text) => save('value', text)), el('p', { className: 'hint', textContent: NUDGE }));
+    const told = el('p');
+    const tell = () => {
+      const [text, bad] = delayText(step.value);
+      told.textContent = text;
+      told.className = bad ? 'hint warn' : 'hint';
+    };
+    tell();
+    parts.push(hint(number(valueLabel, 'value', 0, 600, (text) => {
+      save('value', text);
+      tell();
+    }), 'Lama jeda dalam detik', [
+      '5 = selalu 5 detik',
+      '2.5 = dua setengah detik, desimal pakai titik',
+      '3,5,9 = acak salah satu: 3, 5, atau 9 detik',
+      '3-20 = acak antara 3 sampai 20 detik',
+      '5,10-15 = acak: 5, atau antara 10 sampai 15 detik',
+      'Yang acak diundi ulang tiap kali langkah ini berjalan. Paling lama 600 detik.',
+    ].join('\n')), told, el('p', { className: 'hint', textContent: `Bisa acak: 3,5,9 atau 3-20. ${NUDGE}` }));
   } else if (valueLabel) {
     parts.push(input(valueLabel, 'value', step.action === 'type' ? { rows: 3 } : {}, step.action === 'type' ? 'textarea' : 'input'));
     if (['open', 'type', 'upload'].includes(step.action) && !onPhone()) {
@@ -3166,7 +3491,9 @@ await listen('step', ({ payload }) => {
   showJobs();
   drawSteps();
   if (payload.state === 'fail' && steps().some((s) => s.id === payload.id)) select(payload.id);
-  $('steps').querySelector(`[data-id="${CSS.escape(payload.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  const line = $('steps').querySelector(`[data-id="${CSS.escape(payload.id)}"]`);
+  // Isi grup yang ditutup diwakili kepala grupnya.
+  (line?.hidden ? $('steps').querySelector(`[data-id="${CSS.escape(steps().find((s) => s.id === payload.id).group)}"]`) : line)?.scrollIntoView({ block: 'nearest' });
 });
 await listen('left', ({ payload }) => {
   const first = countdown?.id !== payload.id;

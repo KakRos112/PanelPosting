@@ -108,6 +108,10 @@ pub fn check(task: &Task) -> Result<(), String> {
     if let Some(step) = steps[..at].iter().find(|s| s.action == "close" && !phone) {
         return Err(format!("Langkah \"{}\" menutup browser sebelum Publikasikan. Pindahkan ke bawahnya.", step.label));
     }
+    // Isian dengan variabel atau pilihan {{A|B}} baru diketahui saat berjalan.
+    if let Some((step, error)) = steps.iter().filter(|s| s.action == "delay" && !s.value.contains("{{")).find_map(|s| crate::template::seconds(&s.value).err().map(|e| (s, e))) {
+        return Err(format!("Langkah \"{}\": {error}", step.label));
+    }
     let needs: &[&str] = if phone { &["click", "wait", "publish", "if", "product"] } else { &["click", "type", "upload", "wait", "publish"] };
     match steps.iter().find(|s| needs.contains(&s.action.as_str()) && s.target.trim().is_empty()) {
         Some(step) => Err(format!("Sasaran langkah \"{}\" belum dipilih.", step.label)),
