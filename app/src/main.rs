@@ -889,11 +889,17 @@ fn hold(handle: &AppHandle, app: &App, account: &Account) -> Result<(), String> 
     if account.kind.is_empty() { Ok(()) } else { app.adb.wake(&account.serial) }
 }
 
-/// Langkah Jeda yang sisa waktunya ikut berhenti selama tugas di-pause.
-fn nap(handle: &AppHandle, app: &App, account: &Account, value: &str) -> Result<Done, String> {
+/// Langkah Jeda: sisa detiknya dikabarkan ke tampilan, dan ikut berhenti selama tugas di-pause.
+fn nap(handle: &AppHandle, app: &App, account: &Account, id: &str, value: &str) -> Result<Done, String> {
     let seconds: f64 = value.trim().replace(',', ".").parse().map_err(|_| "Isi jeda dengan angka detik.")?;
     let mut left = Duration::from_secs_f64(if seconds.is_finite() { seconds.clamp(0.0, 600.0) } else { 0.0 });
+    let mut told = 0;
     while !left.is_zero() {
+        let now = left.as_secs_f64().ceil() as u64;
+        if now != told {
+            told = now;
+            let _ = handle.emit("left", json!({ "id": id, "seconds": now }));
+        }
         if app.stop.load(Ordering::SeqCst) {
             return Err("Dihentikan.".into());
         }
@@ -973,7 +979,7 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
                     Err(error) => Err(error),
                 }
             }
-            ("delay", None) => value.clone().and_then(|value| nap(handle, app, account, &value)),
+            ("delay", _) => value.clone().and_then(|value| nap(handle, app, account, &step.id, &value)),
             // Login tetap tersimpan, sama dengan tombol Tutup Chrome.
             ("window", _) if !phone => (|| {
                 let hide = step.value != store::SHOW;

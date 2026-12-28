@@ -1941,6 +1941,10 @@ function drawSteps() {
   stepButtons();
 }
 
+/** Sisa waktu langkah Jeda yang sedang berjalan: { id, seconds }. */
+let countdown = null;
+const clockLeft = (seconds) => (seconds < 60 ? `${seconds} dtk` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
+
 function row(step, index) {
   const state = results[step.id]?.state || '';
   const note = ['note', 'endif'].includes(step.action);
@@ -1958,7 +1962,7 @@ function row(step, index) {
     const now = need ? 'need' : state;
     const result = el('span', { className: 'result' });
     if (MARK[now]) {
-      result.append(icon(MARK[now]));
+      result.append(now === 'run' && countdown?.id === step.id ? el('span', { className: 'left', textContent: clockLeft(countdown.seconds) }) : icon(MARK[now]));
       result.setAttribute('role', 'img');
       hint(result, RESULT[now], need ? `Klik langkah ini, lalu pilih elemennya di ${DEVICE()}.` : results[step.id].text);
     }
@@ -2659,11 +2663,20 @@ function run(from, only) {
 const doneText = (text) => (data.hidden && !onPhone() && !text.endsWith('terposting.') ? `${text} Klik Buka Chrome untuk melihatnya.` : text);
 await listen('step', ({ payload }) => {
   results[payload.id] = payload;
+  countdown = null;
   if (payload.state === 'run') jobStep = payload;
   showJobs();
   drawSteps();
   if (payload.state === 'fail' && steps().some((s) => s.id === payload.id)) select(payload.id);
   $('steps').querySelector(`[data-id="${CSS.escape(payload.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+});
+await listen('left', ({ payload }) => {
+  const first = countdown?.id !== payload.id;
+  countdown = payload;
+  const text = $('steps').querySelector(`[data-id="${CSS.escape(payload.id)}"] .left`);
+  // Barisnya tidak digambar ulang tiap detik, supaya klik dan tooltip di sana tidak terputus.
+  if (text) text.textContent = clockLeft(payload.seconds);
+  else if (first) drawSteps();
 });
 /** Tutup tugas yang dimulai sebelum jendela ini dibuka. */
 async function finish(job) {

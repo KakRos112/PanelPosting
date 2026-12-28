@@ -179,6 +179,8 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 #steps .kind .icon { width: 18px; height: 18px; }
 #steps .acts .kind { width: 30px; }
 #steps .acts .kind .icon { width: 16px; height: 16px; }
+#steps .result:has(.left) { overflow: visible; display: flex; justify-content: center; }
+#steps .left { flex: none; color: var(--blue); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #steps .result .icon { width: 18px; height: 18px; }
 #steps li.run .result .icon, .job.run > .icon, [data-pick].wait .icon, #loading .icon { animation: spin 1s linear infinite; color: var(--blue); }
 @keyframes spin { to { transform: rotate(360deg); } }
