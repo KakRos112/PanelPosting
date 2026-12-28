@@ -55,6 +55,7 @@ Untuk bisnis yang videonya tidak dibuat di Rupa Studio. Hanya untuk akun Faceboo
 | `status`, `keterangan` | Diisi panel |
 
 - Jendela **Posting sekarang** dan **Jadwalkan** menampilkan tugas yang dipakai. Menggantinya di sana hanya berlaku untuk posting itu; tugas tetapnya diatur di **Ubah sumber**.
+- **Jalankan** mencoba satu video saja: yang sedang dibuka di kolom kiri. Mencentang video ikut membukanya, dan namanya tampil selama tugas berjalan. Untuk beberapa video, pakai **Posting sekarang** atau **Jadwalkan**.
 - Tidak ada yang terjadwal sebelum kamu klik **Jadwalkan**. Isi dikunci saat itu; bila Excel diubah sesudahnya, barisnya ditandai "berbeda dengan Excel".
 - Caption, link, dan hashtag juga bisa diketik di kolom kiri setelah barisnya diklik. Tersimpan ke Excel sedetik setelah berhenti mengetik. Bila Excel-nya sedang terbuka, ketikannya ditahan dan ditulis setelah ditutup.
 - Klik judul **Jam terbit** untuk mengurutkan dari yang paling awal, sekali lagi untuk membalik, dan sekali lagi untuk kembali ke urutan Excel. Yang belum punya jam selalu di bawah. Excel-nya tidak ikut diurutkan.

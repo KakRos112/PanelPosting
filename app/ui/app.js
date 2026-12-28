@@ -808,7 +808,7 @@ async function showSample() {
 
 function showDetail() {
   const video = videos.find((v) => v.path === data.draft.video);
-  $('detailTitle').textContent = video ? video.name : 'Pilih video di galeri';
+  $('detailTitle').textContent = video ? video.name : 'Belum ada video dipilih';
   $('fields').disabled = !video;
   // Kolom yang sedang diketik tidak ditimpa.
   for (const key of FIELDS) if (document.activeElement !== $(key)) $(key).value = content()[key];
@@ -987,6 +987,8 @@ function clip(video) {
   frame.video = video;
   play.onclick = () => playFilm(video, frame);
   const card = el('div', { className: 'clip', onclick: (event) => {
+    // Yang baru dicentang ikut dibuka, supaya tombol Jalankan memakai video yang sama.
+    if (event.target === tick && tick.checked) return selectVideo(video.path);
     if (!event.target.closest('.play, video, .film, .tick')) selectVideo(video.path);
   } }, frame, el('button', { type: 'button', className: 'pick' }, el('span'), el('small')));
   card.dataset.path = video.path;
@@ -1115,9 +1117,14 @@ function sheetRow(row) {
   const fixed = kind === 'sent' && postOf(row.path, book().account)?.status !== 'waiting';
   const words = [row.content.caption, row.content.hashtag].filter(Boolean).join(' ');
   const line = el('li', { className: row.path && row.path === data.draft.video ? 'on' : '', onclick: (event) => {
+    // Yang baru dicentang ikut dibuka, supaya tombol Jalankan memakai video yang sama.
+    if (video && event.target === tick && tick.checked) return selectVideo(row.path);
     if (!video || event.target.closest('.tick, .when') || (event.target.closest('.film-open') && plays(event))) return;
     // Dari kotak centang sampai nama video ikut mencentang; caption dan status hanya membuka barisnya di kolom kiri.
-    if (!tick.disabled && !event.target.closest('.words, .state') && event.clientX <= name.getBoundingClientRect().right) tick.click();
+    if (!tick.disabled && !event.target.closest('.words, .state') && event.clientX <= name.getBoundingClientRect().right) {
+      tick.click();
+      if (tick.checked) return;
+    }
     selectVideo(row.path);
   } }, tick, play, name, hint(el('span', { className: `cell words ${words ? '' : 'dim'}`, textContent: words || '(kosong)' }), 'Caption', words),
   hint(el('button', { type: 'button', className: `when ${row.day ? '' : 'dim'}`, textContent: time, disabled: fixed, onclick: () => askRowTime(row) }), `Jam terbit: ${time}`, fixed ? '' : 'Klik untuk mengubah. Tersimpan ke Excel.'), hint(el('span', { className: `cell state ${color}`, textContent: text }), text, info));
@@ -1303,6 +1310,8 @@ async function loadVideos() {
     loaded = source;
     if (source) await readSheet();
     else tidy().catch(() => {});
+    // Video dari sumber lain tidak boleh tertinggal sebagai pilihan, karena tombol Jalankan akan mengunggahnya.
+    if (data.draft.video && !videos.some((v) => v.path === data.draft.video)) await change('select_video', { video: '' });
     for (const path of picked) if (!videos.some((v) => v.path === path)) picked.delete(path);
     showPicked();
   } catch (error) {
@@ -3124,6 +3133,15 @@ function showStep(step) {
   work(`Menandai "${step.label || acts()[step.action][0]}" di Chrome…`, () => invoke('show_step', { step }), true);
 }
 
+/** Pastikan video yang dipakai langkah-langkah ini adalah yang dicentang, atau yang sedang dibuka bila tidak ada centang. */
+async function aim(list) {
+  if (!/\{\{(?!fanspage)/.test(JSON.stringify(list)) && (!onPhone() || list.length === 1)) return;
+  if (picked.size && !picked.has(data.draft.video)) {
+    if (picked.size > 1) throw 'Jalankan hanya mencoba satu video. Sisakan satu centang, atau pakai Posting sekarang untuk semuanya.';
+    await selectVideo([...picked][0]);
+  }
+  if (!onPhone() && !videos.some((v) => v.path === data.draft.video)) throw 'Pilih video dulu di tab Konten.';
+}
 function run(from, only) {
   if (busy) return;
   jobTask = data.task;
@@ -3132,6 +3150,8 @@ function run(from, only) {
   drawSteps();
   running = true;
   work('Berjalan…', async () => {
+    await aim(only ? [steps()[from]] : steps().slice(from));
+    if (data.draft.video) notice(`Berjalan dengan ${fileName(data.draft.video)}…`);
     if (drafts[sheetKey(data.draft.video)]) await saveDrafts();
     if (drafts[sheetKey(data.draft.video)]) throw `Isi video ini belum tersimpan ke Excel. ${draftError}`;
     return doneText(await invoke('run', { from, only }));
