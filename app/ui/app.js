@@ -665,18 +665,34 @@ $('openChrome').onclick = () => work('Membuka Chrome…', async () => {
   await invoke('open_chrome');
   return 'Chrome terbuka. Login di sana bila belum.';
 });
-$('closeChrome').onclick = () => work('Menutup Chrome…', async () => {
+$('closeChrome').onclick = () => work('Menutup Chrome…', closeChrome);
+async function closeChrome() {
   await invoke('close_chrome');
   return 'Chrome ditutup. Login tetap tersimpan.';
-});
+}
 $('importCookies').onclick = () => submit($('cookieDialog'), async () => {
+  const name = account().name;
   setBusy(true);
+  $('cookieWait').hidden = false;
   try {
-    notice(await invoke('import_cookies', { text: $('cookieText').value }), 'ok');
+    const user = await invoke('import_cookies', { text: $('cookieText').value });
+    $('loginWhat').textContent = `Akun ${name}, ID ${user}.`;
+    notice(`Berhasil masuk ke ${name}.`, 'ok');
   } finally {
+    $('cookieWait').hidden = true;
     setBusy(false);
     refresh();
   }
+  $('cookieDialog').close();
+  submit($('loginDialog'), async () => {
+    setBusy(true);
+    try {
+      notice(await closeChrome(), 'ok');
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  });
 });
 
 // ---------- Konten ----------

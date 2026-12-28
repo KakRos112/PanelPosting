@@ -260,8 +260,18 @@
   <textarea id="cookieText" rows="9" spellcheck="false" autocomplete="off" aria-label="Cookies"></textarea>
   <label>Atau pilih file <input id="cookieFile" type="file" accept=".json,.txt"></label>
   <p class="hint">Cookies setara akses penuh ke akunmu. Panel tidak menyimpan teksnya, hanya memasukkannya ke Chrome akun ini. Hapus file ekspornya setelah selesai.</p>
+  <p id="cookieWait" role="status" hidden>Memeriksa login. Chrome terbuka sebentar, tunggu sampai panel ini muncul lagi.</p>
   <p class="error" role="alert"></p>
   <div class="bar end"><button value="cancel" formnovalidate  data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="download-simple" aria-label="Impor" data-tip="Masukkan cookies ini ke Chrome akun yang sedang dipilih.">Impor</button></div>
+</form></dialog>
+
+<dialog id="loginDialog"><form method="dialog">
+  <h2>Berhasil masuk ke Facebook</h2>
+  <p id="loginWhat"></p>
+  <p>Login sudah tersimpan, jadi Chrome boleh ditutup. Panel membukanya sendiri saat memposting.</p>
+  <p class="hint">Jangan logout di Chrome asal cookies ini, karena login di sini bisa ikut keluar.</p>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate data-icon="browser" aria-label="Biarkan terbuka" data-tip="Chrome tetap terbuka, misalnya untuk memeriksa akunnya.">Biarkan terbuka</button><button class="main" value="ok" autofocus data-icon="check" aria-label="Tutup Chrome" data-tip="Menutup Chrome akun ini. Loginnya tetap tersimpan.">Tutup Chrome</button></div>
 </form></dialog>
 </body>
 </html>

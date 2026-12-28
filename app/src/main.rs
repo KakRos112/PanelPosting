@@ -553,8 +553,15 @@ fn close_chrome(app: Shared) -> Result<(), String> {
     chrome::close(&app.profile(&app.chrome()?))
 }
 
+/// ID akun Facebook yang berhasil masuk. Panel diangkat ke depan setelahnya, karena hasilnya tertutup jendela Chrome.
 #[tauri::command(async)]
-fn import_cookies(app: Shared, text: String) -> Result<String, String> {
+fn import_cookies(handle: AppHandle, app: Shared, text: String) -> Result<String, String> {
+    let done = enter_cookies(&app, text);
+    view::raise(&handle);
+    done
+}
+
+fn enter_cookies(app: &App, text: String) -> Result<String, String> {
     let _one = app.busy()?;
     let list = cookies::parse(&text)?;
     drop(text);
@@ -570,10 +577,10 @@ fn import_cookies(app: Shared, text: String) -> Result<String, String> {
     let now = runner.agent("page()")?;
     let url = now["url"].as_str().unwrap_or("");
     if url.contains("/checkpoint") || url.contains("two_step") {
-        return Err("Facebook meminta verifikasi. Selesaikan di jendela Chrome yang terbuka.".into());
+        return Err("Facebook meminta verifikasi. Klik Batal di sini, lalu selesaikan di jendela Chrome. Cookies-nya tidak perlu diimpor lagi.".into());
     }
     match cookies::user(&mut browser)? {
-        Some(user) if now["password"] != true && !url.contains("/login") => Ok(format!("Berhasil masuk, ID {user}.")),
+        Some(user) if now["password"] != true && !url.contains("/login") => Ok(user),
         _ => Err("Facebook menolak cookies ini. Ekspor ulang selagi masih login, atau login manual di Chrome.".into()),
     }
 }

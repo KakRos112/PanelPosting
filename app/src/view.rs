@@ -129,6 +129,20 @@ pub fn to_tray(window: WebviewWindow, app: Shared) -> Result<(), String> {
     Ok(())
 }
 
+/// Angkat jendela panel ke atas jendela lain. Windows bisa menolak permintaan fokus selagi Chrome dipakai,
+/// jadi urutannya dinaikkan dulu lewat mode selalu di atas.
+pub fn raise(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let compact = app.view.lock().unwrap().compact;
+    let Some(window) = handle.get_webview_window("main") else { return };
+    let _ = window.unminimize();
+    if !compact {
+        let _ = window.set_always_on_top(true);
+        let _ = window.set_always_on_top(false);
+    }
+    let _ = window.set_focus();
+}
+
 /// Tampilkan jendela, atau buat lagi bila sedang di tray.
 pub fn show(handle: &AppHandle) {
     let handle = handle.clone();

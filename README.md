@@ -16,7 +16,7 @@ Perlu Windows 10/11, Google Chrome, [Rust](https://rustup.rs), dan Node.js (hany
 ## Memakai
 
 1. Buka `Panel Posting.exe`, lalu klik **Buka Chrome**.
-2. Login Facebook di jendela itu, atau klik **Impor cookies**. Cukup sekali per akun.
+2. Login Facebook di jendela itu, atau klik **Impor cookies**. Cukup sekali per akun. Setelah cookies diterima, panel muncul lagi di depan dan menawarkan menutup Chrome.
 3. Klik **Ubah akun** bila alamat fanspage perlu diganti.
 4. Klik video di galeri tengah. Ikon putar di kartunya memutar video di tempat; caption, link, dan hashtag terisi
    otomatis dari produk Rupa Studio yang memakai video itu.
