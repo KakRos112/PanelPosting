@@ -29,6 +29,7 @@ struct Button {
 
 /// Isi satu jendela. Baris pertama judul, sisanya keterangan.
 pub struct Pane {
+    open: AtomicBool,
     lines: Mutex<Vec<String>>,
     buttons: Vec<Button>,
     areas: Mutex<Vec<RECT>>,
@@ -39,7 +40,12 @@ pub struct Pane {
 
 impl Pane {
     fn new(lines: Vec<String>, buttons: Vec<Button>) -> Arc<Self> {
-        Arc::new(Pane { lines: Mutex::new(lines), buttons, areas: Default::default(), armed: Default::default(), dirty: AtomicBool::new(true), done: AtomicBool::new(false) })
+        Arc::new(Pane { lines: Mutex::new(lines), buttons, open: AtomicBool::new(false), areas: Default::default(), armed: Default::default(), dirty: AtomicBool::new(true), done: AtomicBool::new(false) })
+    }
+
+    /// Selama tugas dijeda lapisannya disembunyikan, supaya Chrome bisa dipakai.
+    pub fn open(&self, on: bool) {
+        self.open.store(on, Ordering::SeqCst);
     }
 
     /// Ganti baris langkah.
@@ -93,7 +99,11 @@ impl Cover {
             let Some(hwnd) = make(&own, WINDOW_EX_STYLE(0), 205) else { return };
             while !own.done.load(Ordering::SeqCst) {
                 pump();
-                follow(hwnd, process);
+                if own.open.load(Ordering::SeqCst) {
+                    let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                } else {
+                    follow(hwnd, process);
+                }
                 refresh(hwnd, &own);
                 std::thread::sleep(Duration::from_millis(60));
             }

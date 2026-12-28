@@ -98,6 +98,7 @@ const RESULT = { need: 'Sasaran belum dipilih', run: 'Berjalan', ok: 'Berhasil',
 
 let data;
 let busy = false;
+let paused = ''; // 'asked' selama menunggu langkahnya selesai, 'on' saat tugasnya benar-benar berhenti sementara
 let running = false; // tugas sedang dijalankan, bukan pekerjaan Chrome lain
 let logTask = ''; // tugas yang lognya ditampilkan
 let lastTask = '';
@@ -307,12 +308,14 @@ const short = (list) => {
 };
 function startJob(now) {
   job = now;
+  paused = now.paused ? 'on' : '';
   jobStep = Object.values(now.results ?? {}).find((r) => r.state === 'run') ?? null;
   markJob();
   showJobs();
 }
 function endJob() {
   job = jobStep = null;
+  paused = '';
   markJob();
   showJobs();
 }
@@ -368,7 +371,35 @@ function dropEnded(id) {
 function jobRow(kind, name, title, more, ...buttons) {
   return el('div', { className: `job ${kind}` }, icon(name), el('div', { className: 'job-text' }, el('strong', { textContent: title }), ...more.filter(Boolean).map((text) => el('span', { textContent: text }))), ...buttons);
 }
+/** Posting dari antrean tidak bisa di-pause, supaya layarnya tidak berubah di tengah jalan. */
+const canPause = () => running && !!job && !job.title;
+const PAUSE = {
+  '': ['pause', 'Pause', 'Berhenti sementara sesudah langkah yang sedang berjalan, supaya kamu bisa mengatur layarnya sendiri. Langkah Jeda langsung berhenti menghitung.'],
+  asked: ['play', 'Batal pause', 'Menunggu langkah yang sedang berjalan selesai. Klik untuk membatalkan.'],
+  on: ['play', 'Lanjutkan', 'Meneruskan tugas dari tempat berhentinya, dari layar yang sekarang.'],
+};
+function drawPause() {
+  const [name, title, info] = PAUSE[paused];
+  $('pause').hidden = !canPause();
+  $('pause').classList.toggle('main', paused === 'on');
+  setIcon($('pause'), name);
+  hint($('pause'), title, info);
+}
+async function togglePause() {
+  const on = !paused;
+  try {
+    await invoke('pause', { on });
+    if (!canPause()) return;
+    if (on && !paused) paused = 'asked';
+    else if (!on && paused === 'asked') paused = '';
+    if (paused !== 'on') notice(paused ? 'Menunggu langkah ini selesai, lalu pause…' : 'Berjalan…');
+    showJobs();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+}
 function showJobs() {
+  drawPause();
   const rows = [];
   const now = Date.now();
   const button = (name, title, info, act, className = '') => hint(el('button', { type: 'button', className, onclick: act }, icon(name), title), title, info);
@@ -376,9 +407,10 @@ function showJobs() {
   if (job) {
     const next = upcoming(0, now);
     const here = data.current === job.account && data.task === job.task;
-    rows.push(jobRow('run', 'circle-notch', `${job.title ? 'Memposting ke' : 'Menjalankan'} ${goal(job.account, job.title)}`,
+    rows.push(jobRow(paused === 'on' ? 'soon' : 'run', paused === 'on' ? 'pause-circle' : 'circle-notch', `${job.title ? 'Memposting ke' : paused === 'on' ? 'Di-pause:' : 'Menjalankan'} ${goal(job.account, job.title)}`,
       [jobStep ? `Langkah ${jobStep.at} dari ${jobStep.total}: ${jobStep.label}` : 'Bersiap…', next.length && `Berikutnya: ${short(next)}`],
       ...(here ? [] : [button('eye', 'Lihat', 'Pindah ke akun dan tugas yang sedang berjalan.', seeJob)]),
+      ...(canPause() ? [button(...PAUSE[paused], togglePause)] : []),
       button('stop', 'Hentikan', 'Hentikan pekerjaan yang sedang berjalan.', askStop, 'danger')));
   } else {
     const next = upcoming(now, now + 15000);
@@ -446,6 +478,7 @@ function setBusy(on, stoppable = false) {
   // Elemen yang sedang dipilih akan hilang bila jendelanya dibuang; tugas tidak.
   $('tray').disabled = on && !running;
   if (on) endStill();
+  drawPause();
   drawScreen();
   stepButtons();
 }
@@ -2390,18 +2423,19 @@ async function connect(mine) {
 function drawScreen() {
   const live = view.state === 'tampil';
   const still = view.still;
+  const held = running && paused !== 'on';
   $('screen').classList.toggle('off', !live && !still?.shot);
   // Ketukan tidak sengaja bisa mengacaukan tugas yang sedang berjalan atau layar yang sedang dibaca.
-  $('screen').classList.toggle('held', running || !!still);
-  if (running || still) $('live').blur();
-  $('live').tabIndex = running || still ? -1 : 0;
+  $('screen').classList.toggle('held', held || !!still);
+  if (held || still) $('live').blur();
+  $('live').tabIndex = held || still ? -1 : 0;
   $('still').hidden = !still?.shot;
   $('still').classList.toggle('pick', !!still?.pick);
   $('keys').hidden = !!still;
   $('stillKeys').hidden = !still;
   $('screenAgain').disabled = !!still?.reading;
   // Volume tidak mengganggu tugas, jadi tetap bisa diatur selagi tugas berjalan.
-  for (const button of $('keys').querySelectorAll('button')) button.disabled = !live || (running && button.id !== 'keyVolume');
+  for (const button of $('keys').querySelectorAll('button')) button.disabled = !live || (held && button.id !== 'keyVolume');
   if (!live) showVolume(false);
   const wait = still ? still.reading : view.state === 'menyambung';
   $('stage').classList.toggle('wait', !!wait);
@@ -2409,7 +2443,7 @@ function drawScreen() {
   if (wait) $('loading').lastElementChild.textContent = still ? 'Membaca layar HP…' : 'Menyambungkan layar HP…';
   showReading();
   $('screenRetry').hidden = view.state !== 'gagal' || !!still?.shot;
-  const text = still ? still.text : running ? 'Tugas sedang berjalan. Layar ini hanya bisa dilihat sampai selesai.'
+  const text = still ? still.text : held ? 'Tugas sedang berjalan. Layar ini hanya bisa dilihat. Klik Pause kalau mau mengaturnya sendiri.'
     : { mati: '', menyambung: 'Menyambungkan layar HP…', gagal: view.error, tampil: 'Klik, geser, gulir, dan ketik langsung di layar ini. Ctrl+V menempel teks dari PC.' }[view.state];
   if ($('screenNote').textContent !== text) $('screenNote').textContent = text;
   $('screenNote').classList.toggle('error', still ? !!still.failed : view.state === 'gagal' && !running);
@@ -2459,7 +2493,7 @@ $('keyLock').onclick = async () => {
   if (!$('keyLock').disabled) $('live').focus();
 };
 // HP juga bisa terkunci sendiri atau dibuka dengan tangan.
-setInterval(() => !running && !view.still && !document.hidden && askLock(false), 3000);
+setInterval(() => (!running || paused === 'on') && !view.still && !document.hidden && askLock(false), 3000);
 
 function showVolume(on) {
   $('volume').hidden = !on;
@@ -2658,9 +2692,17 @@ await listen('reports', ({ payload }) => {
   mergeEnded();
   showJobs();
 });
+await listen('paused', ({ payload }) => {
+  if (!job) return;
+  paused = payload ? 'on' : '';
+  notice(payload ? `Di-pause. Atur ${onPhone(job.account) ? 'layar HP' : 'halamannya di Chrome'}, lalu klik Lanjutkan.` : 'Berjalan…');
+  showJobs();
+  drawScreen();
+});
 await listen('done', ({ payload }) => finish(payload));
 $('run').onclick = () => run(0, false);
 $('stop').onclick = askStop;
+$('pause').onclick = togglePause;
 
 // ---------- Log ----------
 const LOGMARK = { ...MARK, start: 'play', end: 'stop' };

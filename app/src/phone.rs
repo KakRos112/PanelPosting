@@ -100,6 +100,8 @@ pub struct Phone<'a> {
     pub app: &'static App,
     /// Aplikasi yang terakhir dibuka tugasnya; bisa lain dari aplikasi akunnya
     pub opened: Target,
+    /// Aplikasi akunnya ditinggal di halaman profil oleh `verify`, jadi pembukaan berikutnya dimulai dari halaman awal
+    pub strayed: std::cell::Cell<bool>,
     pub adb: &'a Adb,
     pub serial: &'a str,
     pub video: &'a str,
@@ -271,6 +273,7 @@ impl Phone<'_> {
     /// Pastikan aplikasi di HP login ke akun ini, supaya video tidak terposting ke akun yang salah.
     pub fn verify(&self, user: &str) -> Result<String, String> {
         let now = self.user()?;
+        self.strayed.set(true);
         if now != user {
             return Err(format!("{0} di HP login sebagai @{now}, bukan @{user}. Ganti akun di {0}, atau betulkan username lewat Ubah akun.", self.app.name));
         }
@@ -382,7 +385,10 @@ impl Phone<'_> {
                 ok(format!("Video diserahkan ke {}", self.app.name))
             }
             "app" => {
-                let app = chosen(value, self.app);
+                let mut app = chosen(value, self.app);
+                if app == self.app.into() && self.strayed.take() {
+                    app.fresh = true;
+                }
                 self.launch(&app).map_err(|e| format!("{}: {e}", app.name))?;
                 ok(format!("{} terbuka", app.name))
             }
@@ -519,6 +525,7 @@ impl Phone<'_> {
 
 impl Driver for Phone<'_> {
     fn act(&mut self, step: &Step, value: &str) -> Result<Done, String> {
+        let strayed = self.strayed.get();
         match self.one(step, value) {
             Ok(done) => {
                 match step.action.as_str() {
@@ -528,7 +535,7 @@ impl Driver for Phone<'_> {
                 }
                 self.rest(match step.action.as_str() {
                     "share" => 2200,
-                    "app" => if self.opened.fresh { 5000 } else { 3200 },
+                    "app" => if self.opened.fresh || strayed { 5000 } else { 3200 },
                     "delay" | "if" | "halt" | "wait" => 0,
                     _ => 700,
                 })?;

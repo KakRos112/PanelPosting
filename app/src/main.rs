@@ -45,6 +45,8 @@ struct App {
     /// Satu pekerjaan Chrome atau HP dalam satu waktu.
     working: Mutex<()>,
     stop: AtomicBool,
+    /// Diminta menjeda tugas; berlaku di antara dua langkah dan selama langkah Jeda
+    pause: AtomicBool,
     job: Mutex<Job>,
     log: Mutex<Log>,
     view: Mutex<view::View>,
@@ -60,6 +62,8 @@ struct App {
 #[derive(Serialize, Clone, Default)]
 struct Job {
     running: bool,
+    /// Sedang dijeda, jadi HP atau Chrome boleh dipakai
+    paused: bool,
     /// ID tugasnya
     task: String,
     /// ID akunnya
@@ -404,7 +408,7 @@ fn phone_user(app: Shared, serial: String, kind: String) -> Result<String, Strin
     let _one = app.busy()?;
     let serial = app.adb.ready(&serial)?.serial;
     app.adb.wake(&serial)?;
-    phone::Phone { app: phone::app(&kind), opened: phone::app(&kind).into(), adb: &app.adb, serial: &serial, video: "", stop: &app.stop, live: &|| None }.user()
+    phone::Phone { app: phone::app(&kind), opened: phone::app(&kind).into(), strayed: Default::default(), adb: &app.adb, serial: &serial, video: "", stop: &app.stop, live: &|| None }.user()
 }
 
 /// Kata kunci bawaan dari judul produk video ini.
@@ -481,7 +485,8 @@ fn mirror_lock(app: Shared, flip: bool) -> Result<bool, String> {
     if !flip {
         return Ok(locked);
     }
-    if app.job.lock().unwrap().running {
+    let busy = { let job = app.job.lock().unwrap(); job.running && !job.paused };
+    if busy {
         return Err("Tugas sedang berjalan, jadi HP tidak dikunci.".into());
     }
     if locked { app.adb.wake(serial)? } else { app.adb.sleep(serial)? }
@@ -645,6 +650,17 @@ fn stop(app: Shared) {
     app.stop.store(true, Ordering::SeqCst);
 }
 
+/// Jeda atau lanjutkan tugas yang dijalankan sendiri. Posting dari antrean tidak bisa dijeda, supaya layarnya tidak berubah di tengah jalan.
+#[tauri::command(async)]
+fn pause(app: Shared, on: bool) -> Result<(), String> {
+    let job = app.job.lock().unwrap();
+    if on && (!job.running || !job.title.is_empty()) {
+        return Err("Hanya tugas yang dijalankan sendiri yang bisa di-pause.".into());
+    }
+    app.pause.store(on, Ordering::SeqCst);
+    Ok(())
+}
+
 #[tauri::command(async)]
 fn pick(app: Shared) -> Result<Value, String> {
     let _one = app.busy()?;
@@ -728,6 +744,7 @@ fn run(handle: AppHandle, app: Shared, from: usize, only: bool) -> Result<String
 fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -> Result<String, String> {
     let title = work.posting.as_ref().map_or(String::new(), |_| work.video_name());
     let job = Job { running: true, title, task: work.task.id.clone(), account: work.account.id.clone(), ..Default::default() };
+    app.pause.store(false, Ordering::SeqCst);
     *app.job.lock().unwrap() = job.clone();
     let _ = handle.emit("begin", job);
     view::tell(handle, "berjalan");
@@ -755,7 +772,7 @@ fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -
     }
     {
         let mut job = app.job.lock().unwrap();
-        *job = Job { running: false, text, state, results: std::mem::take(&mut job.results), title: std::mem::take(&mut job.title), task: std::mem::take(&mut job.task), account: std::mem::take(&mut job.account) };
+        *job = Job { running: false, paused: false, text, state, results: std::mem::take(&mut job.results), title: std::mem::take(&mut job.title), task: std::mem::take(&mut job.task), account: std::mem::take(&mut job.account) };
     }
     drop(one);
     let _ = handle.emit("done", app.job.lock().unwrap().clone());
@@ -792,7 +809,7 @@ fn run_steps(handle: &AppHandle, app: &App, work: &Work) -> Result<String, Strin
         let live = || app.live(Some(&serial));
         let own = phone::app(&account.kind);
         let opened = phone::opened(&task.steps[..(*from).min(task.steps.len())], own);
-        let mut phone = phone::Phone { app: own, opened, adb: &app.adb, serial: &serial, video: &work.video, stop: &app.stop, live: &live };
+        let mut phone = phone::Phone { app: own, opened, strayed: Default::default(), adb: &app.adb, serial: &serial, video: &work.video, stop: &app.stop, live: &live };
         // Mulai dari tengah berarti melanjutkan layar yang sekarang, jadi halamannya tidak boleh berpindah.
         if *from == 0 && !only {
             let begun = Instant::now();
@@ -847,6 +864,47 @@ fn platform(kind: &str) -> &'static str {
     }
 }
 
+/// Bila diminta menjeda, tunggu di sini sampai dilanjutkan atau dihentikan.
+fn hold(handle: &AppHandle, app: &App, account: &Account) -> Result<(), String> {
+    if !app.pause.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let tell = |on: bool| {
+        app.job.lock().unwrap().paused = on;
+        if let Some(pane) = &*app.cover.lock().unwrap() {
+            pane.open(on);
+        }
+        let _ = handle.emit("paused", on);
+        view::tell(handle, if on { "di-pause" } else { "berjalan" });
+    };
+    tell(true);
+    while app.pause.load(Ordering::SeqCst) && !app.stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    tell(false);
+    if app.stop.load(Ordering::SeqCst) {
+        return Err("Dihentikan.".into());
+    }
+    // Layarnya bisa sudah mati selama ditinggal.
+    if account.kind.is_empty() { Ok(()) } else { app.adb.wake(&account.serial) }
+}
+
+/// Langkah Jeda yang sisa waktunya ikut berhenti selama tugas di-pause.
+fn nap(handle: &AppHandle, app: &App, account: &Account, value: &str) -> Result<Done, String> {
+    let seconds: f64 = value.trim().replace(',', ".").parse().map_err(|_| "Isi jeda dengan angka detik.")?;
+    let mut left = Duration::from_secs_f64(if seconds.is_finite() { seconds.clamp(0.0, 600.0) } else { 0.0 });
+    while !left.is_zero() {
+        if app.stop.load(Ordering::SeqCst) {
+            return Err("Dihentikan.".into());
+        }
+        hold(handle, app, account)?;
+        let begun = Instant::now();
+        std::thread::sleep(left.min(Duration::from_millis(50)));
+        left = left.saturating_sub(begun.elapsed());
+    }
+    Ok(Done::Ok(format!("{seconds} detik")))
+}
+
 /// Jalankan langkahnya satu per satu, di Chrome atau di HP.
 fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runner: &mut dyn Driver) -> Result<String, String> {
     let Work { account, task, button, .. } = work;
@@ -876,6 +934,9 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
             // Mematikan "Bila muncul" mematikan seluruh bagiannya.
             skip = ends.get(&index).copied().unwrap_or(skip);
             continue;
+        }
+        if work.posting.is_none() {
+            hold(handle, app, account)?;
         }
         tell(&step.id, "run", "Berjalan…");
         let begun = Instant::now();
@@ -912,6 +973,7 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
                     Err(error) => Err(error),
                 }
             }
+            ("delay", None) => value.clone().and_then(|value| nap(handle, app, account, &value)),
             // Login tetap tersimpan, sama dengan tombol Tutup Chrome.
             ("window", _) if !phone => (|| {
                 let hide = step.value != store::SHOW;
@@ -1249,7 +1311,7 @@ fn main() {
             let mut log = Log::open(dir.join("log.jsonl"));
             log.adopt(&store.data.tasks.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>());
             let log = Mutex::new(log);
-            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())) });
+            app.manage(App { mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())) });
             notify::register(app.handle());
             view::tray(app)?;
             let handle = app.handle().clone();
@@ -1258,7 +1320,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_apps, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste, mirror_lock, mirror_volume,
-            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
+            open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")
