@@ -391,13 +391,20 @@ fn phones(app: Shared) -> Result<Vec<adb::Phone>, String> {
     app.adb.phones()
 }
 
+/// Aplikasi yang terpasang di HP akun ini, selain TikTok dan Shopee yang selalu ada di pilihan. Hanya membaca, jadi boleh selagi tugas berjalan.
+#[tauri::command(async)]
+fn phone_apps(app: Shared) -> Result<Vec<mirror::Installed>, String> {
+    let serial = app.adb.ready(&app.account()?.serial)?.serial;
+    Ok(mirror::apps(&app.adb, &serial)?.into_iter().filter(|a| !phone::is_known(&a.package)).collect())
+}
+
 /// Username yang sedang login di TikTok atau Shopee di HP ini.
 #[tauri::command(async)]
 fn phone_user(app: Shared, serial: String, kind: String) -> Result<String, String> {
     let _one = app.busy()?;
     let serial = app.adb.ready(&serial)?.serial;
     app.adb.wake(&serial)?;
-    phone::Phone { app: phone::app(&kind), adb: &app.adb, serial: &serial, video: "", stop: &app.stop, live: &|| None }.user()
+    phone::Phone { app: phone::app(&kind), opened: phone::app(&kind).into(), adb: &app.adb, serial: &serial, video: "", stop: &app.stop, live: &|| None }.user()
 }
 
 /// Kata kunci bawaan dari judul produk video ini.
@@ -437,12 +444,12 @@ fn capture(app: Shared, step: Step) -> Result<Capture, String> {
 
 /// Mulai kirim layar HP akun yang dipilih ke tampilan.
 #[tauri::command(async)]
-fn mirror_start(app: Shared, frames: Channel<InvokeResponseBody>) -> Result<(), String> {
+fn mirror_start(app: Shared, frames: Channel<InvokeResponseBody>, quality: String) -> Result<(), String> {
     let mut slot = app.mirror.lock().unwrap();
     *slot = None;
     let serial = app.adb.ready(&app.account()?.serial)?.serial;
     let show = move |packet| frames.send(InvokeResponseBody::Raw(packet)).is_ok();
-    *slot = Some(Arc::new(Mirror::start(&app.adb, &serial, show, copy_to_pc)?));
+    *slot = Some(Arc::new(Mirror::start(&app.adb, &serial, &quality, show, copy_to_pc)?));
     Ok(())
 }
 
@@ -464,6 +471,27 @@ fn mirror_send(app: Shared, request: Request) -> Result<(), String> {
         return Err("Pesan layar tidak valid.".into());
     };
     app.live(None).ok_or("Layar HP sedang mati.")?.send(bytes)
+}
+
+/// Apakah HP yang sedang tampil terkunci. Dengan `flip`, dibalik dulu: yang terbuka dikunci, yang terkunci dibuka.
+#[tauri::command(async)]
+fn mirror_lock(app: Shared, flip: bool) -> Result<bool, String> {
+    let serial = &app.live(None).ok_or("Layar HP sedang mati.")?.serial;
+    let locked = app.adb.locked(serial)?;
+    if !flip {
+        return Ok(locked);
+    }
+    if app.job.lock().unwrap().running {
+        return Err("Tugas sedang berjalan, jadi HP tidak dikunci.".into());
+    }
+    if locked { app.adb.wake(serial)? } else { app.adb.sleep(serial)? }
+    Ok(!locked)
+}
+
+/// Volume media HP yang sedang tampil: sekarang dan paling besarnya. Dengan `level`, diubah dulu.
+#[tauri::command(async)]
+fn mirror_volume(app: Shared, level: Option<u32>) -> Result<(u32, u32), String> {
+    app.adb.volume(&app.live(None).ok_or("Layar HP sedang mati.")?.serial, level)
 }
 
 /// Ctrl+V di layar HP: tempel isi clipboard PC.
@@ -762,7 +790,9 @@ fn run_steps(handle: &AppHandle, app: &App, work: &Work) -> Result<String, Strin
         app.adb.wake(&serial)?;
         let vars = phone::vars(phone::app(&account.kind), &work.content, &work.title, button);
         let live = || app.live(Some(&serial));
-        let mut phone = phone::Phone { app: phone::app(&account.kind), adb: &app.adb, serial: &serial, video: &work.video, stop: &app.stop, live: &live };
+        let own = phone::app(&account.kind);
+        let opened = phone::opened(&task.steps[..(*from).min(task.steps.len())], own);
+        let mut phone = phone::Phone { app: own, opened, adb: &app.adb, serial: &serial, video: &work.video, stop: &app.stop, live: &live };
         // Mulai dari tengah berarti melanjutkan layar yang sekarang, jadi halamannya tidak boleh berpindah.
         if *from == 0 && !only {
             let begun = Instant::now();
@@ -1227,7 +1257,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste,
+            load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_apps, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste, mirror_lock, mirror_volume,
             open_chrome, close_chrome, import_cookies, videos, set_folder, sample, stop, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
         ])
         .build(tauri::generate_context!())

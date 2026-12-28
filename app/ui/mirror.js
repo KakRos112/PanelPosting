@@ -156,7 +156,7 @@ export function createMirror(canvas, events) {
     decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: time, data: chunk }));
   }
 
-  async function start() {
+  async function start(quality) {
     stop();
     const mine = new Channel();
     channel = mine;
@@ -169,7 +169,7 @@ export function createMirror(canvas, events) {
       }
     };
     try {
-      await invoke("mirror_start", { frames: mine });
+      await invoke("mirror_start", { frames: mine, quality });
     } catch (error) {
       if (channel === mine) channel = null;
       throw error;

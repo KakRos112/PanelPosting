@@ -21,6 +21,7 @@ const ACTIONS = {
 const BY = { xpath: 'XPath', text: 'Teks persis', contains: 'Mengandung teks', css: 'CSS' };
 /** Langkah untuk aplikasi di HP. Unsur kedua: true butuh sasaran, 'boleh' berarti sasarannya boleh kosong. */
 const PHONE_ACTIONS = {
+  wake: ['Nyalakan layar dan buka kunci', false, ''],
   send: ['Kirim video ke HP', false, ''],
   share: ['Bagikan ke aplikasi', false, ''],
   app: ['Buka aplikasi', false, ''],
@@ -42,8 +43,14 @@ const PHONE_ACTIONS = {
 const PHONE_BY = { text: 'Teks persis', contains: 'Mengandung teks', id: 'ID elemen', point: 'Titik di layar (persen)' };
 /** Nama dan ikon tiap jenis akun. */
 const PLATFORM = { '': ['Facebook Reels', 'facebook-logo'], tiktok: ['TikTok di HP', 'tiktok-logo', 'TikTok'], shopee: ['Shopee Video di HP', 'shopee', 'Shopee'] };
+/** Pilihan tetap di langkah Buka dan Tutup aplikasi. Aplikasi lain dari HP disimpan sebagai "YouTube (com.google.android.youtube)". */
+const APPS = ['TikTok', 'Shopee'];
+/** Nama aplikasi dari isi langkahnya, atau kosong bila isinya berarti aplikasi akunnya. */
+const appName = (value) => (APPS.includes(value) ? value : value.match(/^(.+) \([\w.]+\)$/)?.[1] ?? '');
+/** Aplikasi yang terpasang, per serial HP. Dibaca sekali, lalu lagi bila tombol muat ulang ditekan. */
+const installed = {};
 const FIELDS = ['caption', 'link', 'hashtag', 'keyword'];
-const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question', product: 'shopping-bag', close: 'x-square', home: 'house', window: 'monitor' };
+const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question', product: 'shopping-bag', close: 'x-square', home: 'house', wake: 'lock-key-open', window: 'monitor' };
 /** Penjelasan tiap aksi, tampil di pilihan Aksi dan di ikon langkah. Yang berbeda di HP ada di PHONE_ABOUT. */
 const ABOUT = {
   open: 'Membuka alamat di Chrome.',
@@ -60,9 +67,10 @@ const ABOUT = {
   note: 'Judul untuk mengelompokkan langkah di daftar. Tidak menjalankan apa pun.',
 };
 const PHONE_ABOUT = {
+  wake: 'Menyalakan layar HP dan membuka kuncinya. Hanya untuk kunci geser; kunci dengan PIN, pola, atau sidik jari harus dibuka sendiri.',
   send: 'Menyalin video ke HP supaya muncul di galeri. Salinan yang sudah lebih dari 3 hari dihapus dari HP.',
   share: 'Menyerahkan video itu langsung ke TikTok, tanpa memilih di galeri. Shopee tidak menyediakan jalur ini.',
-  app: 'Membuka aplikasi tujuan, TikTok atau Shopee.',
+  app: 'Membuka aplikasi di HP. Bisa dipilih dari semua aplikasi yang terpasang.',
   click: 'Mengetuk tombol atau elemen di layar, setelah ditunggu sampai muncul. Tidak bisa menekan tombol Posting; untuk itu pakai Publikasikan.',
   type: 'Mengganti isi kolom dengan teks. Bisa memakai variabel seperti {{caption}}. Tanpa sasaran, teks masuk ke kolom yang sedang aktif.',
   product: 'Membuka produk di hasil pencarian satu per satu sampai namanya cocok, lalu berhenti di halaman namanya.',
@@ -1693,12 +1701,14 @@ $('taskFile').onchange = async () => {
 
 // ---------- Menu ----------
 let opener = null;
-function menu(x, y, items) {
+/** Isi `items`: null berarti garis, teks berarti judul kelompok. `find` adalah tulisan di kolom cari; kosong berarti tanpa kolom cari. */
+function menu(x, y, items, find = '') {
   const box = $('menu');
   const back = document.activeElement;
   opener = back;
-  box.replaceChildren(...items.map((item) => {
+  const rows = items.map((item) => {
     if (!item) return el('hr');
+    if (typeof item === 'string') return el('p', { className: 'group', textContent: item });
     const [text, act, disabled = false, name = 'minus', current = false, platform, info] = item;
     const button = el('button', { role: 'menuitem', disabled, ariaCurrent: current ? 'true' : null, onclick: async (event) => {
       event.stopPropagation();
@@ -1713,14 +1723,42 @@ function menu(x, y, items) {
     if (platform) button.dataset.platform = platform;
     if (info) hint(button, text, info);
     return button;
-  }));
+  });
+  const none = el('p', { className: 'none', role: 'status', textContent: 'Tidak ada yang cocok.', hidden: true });
+  const search = find && el('input', { type: 'search', placeholder: find, ariaLabel: find, spellcheck: false, autocomplete: 'off', oninput: () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let group = null;
+    let any = false;
+    for (const row of rows) {
+      if (row.matches('button')) {
+        row.hidden = !words.every((word) => row.textContent.toLowerCase().includes(word));
+        if (row.hidden) continue;
+        any = true;
+        if (group) group.hidden = false;
+      } else {
+        // Judul kelompok baru tampil lagi bila ada isinya yang cocok.
+        row.hidden = words.length > 0;
+        group = row;
+      }
+    }
+    none.hidden = any;
+    box.scrollTop = 0;
+  } });
+  box.replaceChildren(...(search ? [search] : []), ...rows, none);
+  box.classList.toggle('find', !!search);
+  box.style.width = box.style.height = '';
   box.hidden = false;
   box.scrollTop = 0;
+  // Ukurannya tetap walaupun pilihannya tersaring, supaya menunya tidak melayang jauh dari tombolnya.
+  if (search) Object.assign(box.style, { width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
   box.style.left = `${Math.max(4, Math.min(x, innerWidth - box.offsetWidth - 4))}px`;
   box.style.top = `${Math.max(4, Math.min(y, innerHeight - box.offsetHeight - 4))}px`;
-  box.querySelector('button:enabled')?.focus();
+  if (search) {
+    box.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'center' });
+    search.focus({ preventScroll: true });
+  } else box.querySelector('button:enabled')?.focus();
   box.onkeydown = (event) => {
-    const list = [...box.querySelectorAll('button:enabled')];
+    const list = [...box.querySelectorAll('button:enabled:not([hidden])')];
     const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -1728,7 +1766,20 @@ function menu(x, y, items) {
       back?.focus?.();
     } else if (move) {
       event.preventDefault();
-      list[(list.indexOf(document.activeElement) + move + list.length) % list.length].focus();
+      if (!list.length) return;
+      let from = list.indexOf(document.activeElement);
+      // Dari kolom cari yang kosong, panah mulai dari pilihan yang sekarang.
+      if (from < 0 && !search?.value) from = list.findIndex((b) => b.ariaCurrent === 'true');
+      list[from < 0 ? (move > 0 ? 0 : list.length - 1) : (from + move + list.length) % list.length].focus();
+    } else if (search) {
+      if (event.target === search) {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        if (search.value.trim()) list[0]?.click();
+      } else if ((event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.altKey) || event.key === 'Backspace') {
+        // Hurufnya langsung masuk ke kolom cari.
+        search.focus();
+      }
     } else if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.altKey) {
       // Huruf melompat ke pilihan berikutnya yang diawali huruf itu.
       const from = list.indexOf(document.activeElement) + 1;
@@ -1861,7 +1912,7 @@ function row(step, index) {
   const state = results[step.id]?.state || '';
   const note = ['note', 'endif'].includes(step.action);
   const need = !state && needsTarget(step);
-  const name = step.label || (acts()[step.action]?.[0] ?? step.action);
+  const name = step.label || (step.action === 'app' && appName(step.value) ? `Buka ${appName(step.value)}` : acts()[step.action]?.[0] ?? step.action);
   const li = el('li', { className: `${state} ${step.off ? 'off' : ''} ${need ? 'need' : ''} ${note ? 'note' : ''} ${inside(index) ? 'inside' : ''}` },
     el('span', { className: 'dim', textContent: index + 1 }));
   if (!note) li.append(hint(el('span', { className: 'dim kind', role: 'img' }, icon(KIND[step.action] || 'minus')), acts()[step.action]?.[0] ?? step.action, about(step.action)));
@@ -1921,13 +1972,6 @@ document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented || !selected || view.still || logOpen() || document.querySelector('dialog[open]')) return;
   event.preventDefault();
   closeEditor();
-});
-$('work').addEventListener('pointerdown', (event) => {
-  const { target } = event;
-  // Hanya area kosong; batang gulir juga dihitung sebagai daftarnya sendiri.
-  if (event.button !== 0 || logOpen() || target.closest('button, input, select, textarea, label, #notice, #editor fieldset, #steps li[data-id]')) return;
-  if (event.clientX - target.getBoundingClientRect().left > target.clientWidth + target.clientLeft) return;
-  if (selected) closeEditor();
 });
 
 /** Jendela Chrome berlaku sejak tugas dimulai, jadi hanya ada satu dan selalu di langkah 1. */
@@ -2007,20 +2051,21 @@ $('steps').onkeydown = (event) => {
   event.preventDefault();
 };
 
-/** Klik memilih, seret memindahkan. */
+/** Klik membuka isian langkah, klik lagi menutupnya, seret memindahkan. */
 $('steps').onpointerdown = (event) => {
   const id = event.target.closest('li')?.dataset.id;
   if (!id || event.button !== 0 || event.target.closest('button')) return;
+  const open = selected === id;
   select(id);
   const list = $('steps');
   list.focus({ preventScroll: true });
-  if (locked() || pinned(at())) return;
+  const fixed = locked() || pinned(at());
   const start = event.clientY;
   let to = null;
   const rows = () => [...list.children];
   const clear = () => rows().forEach((li) => li.classList.remove('drop-before', 'drop-after'));
   const move = (e) => {
-    if (to === null && Math.abs(e.clientY - start) < 5) return;
+    if (fixed || (to === null && Math.abs(e.clientY - start) < 5)) return;
     const box = list.getBoundingClientRect();
     if (e.clientY < box.top + 20) list.scrollTop -= 12;
     if (e.clientY > box.bottom - 20) list.scrollTop += 12;
@@ -2041,7 +2086,10 @@ $('steps').onpointerdown = (event) => {
     if (!apply || to === null || to === from || to === from + 1) return;
     arrange((all) => all.splice(to > from ? to - 1 : to, 0, ...all.splice(from, 1)));
   };
-  const up = () => end(true);
+  const up = (e) => {
+    end(true);
+    if (open && selected === id && to === null && Math.abs(e.clientY - start) < 5) closeEditor();
+  };
   const cancel = () => end(false);
   const escape = (e) => {
     if (e.key !== 'Escape') return;
@@ -2066,8 +2114,9 @@ function drawEditor() {
     if (key === 'action' && value === 'publish') Object.assign(step, { value: '', timeout: Math.max(60, step.timeout), label: step.action === 'halt' ? 'Publikasikan' : step.label });
     if (key === 'action' && value === 'product') Object.assign(step, { by: 'text', target: 'button_add_product', near: '', value: '{{judul}}' });
     // Langkah baru belum punya nama; ketiga aksi ini tidak perlu isian lain.
-    if (key === 'action' && ['product', 'close', 'home', 'window'].includes(value) && !step.label.trim()) step.label = acts()[value][0];
+    if (key === 'action' && ['product', 'close', 'home', 'window', 'wake'].includes(value) && !step.label.trim()) step.label = acts()[value][0];
     if (key === 'action' && value === 'window') Object.assign(step, { value: 'Sembunyikan' });
+    if (key === 'action' && ['app', 'close'].includes(value)) step.value = '';
     step[key] = value;
     if (key === 'action' && value === 'window') pin(steps());
     // Yang gagal baru saja diperbaiki, jadi pesannya tidak berlaku lagi.
@@ -2092,8 +2141,8 @@ function drawEditor() {
       menu(box.left, box.bottom + 4, Object.entries(list).map(([value, name]) => [name, () => {
         if (value !== step[key]) save(key, value, true);
         $('editor').querySelector(`[data-key=${key}]`)?.focus();
-      }, off(value), look(value), value === step[key], '', off(value) ? 'Tugas ini sudah punya langkah ini, di langkah 1.' : tell(value)]));
-      $('menu').querySelector('[aria-current=true]')?.focus();
+      }, off(value), look(value), value === step[key], '', off(value) ? 'Tugas ini sudah punya langkah ini, di langkah 1.' : tell(value)]), Object.keys(list).length > 8 ? `Cari ${label.toLowerCase()}` : '');
+      if (!$('menu').querySelector('input')) $('menu').querySelector('[aria-current=true]')?.focus();
     } }, el('span', { textContent: now }), icon('caret-down')), `${label}: ${now}`, tell(step[key]));
     node.dataset.key = key;
     return el('div', { className: 'field' }, label, node);
@@ -2119,7 +2168,7 @@ function drawEditor() {
   // Panel memang menunggu selama ini setelah Posting ditekan, jadi angkanya ditampilkan apa adanya.
   const least = step.action === 'publish' ? 90 : 0.1;
   if (failed) extra.push(el('p', { className: 'error', textContent: failed }));
-  extra.push(hint(el('button', { type: 'button', className: 'only shut', onclick: closeEditor }, icon('x')), 'Tutup isian', 'Perubahan sudah tersimpan sendiri. Escape atau klik area kosong juga menutup.'));
+  extra.push(hint(el('button', { type: 'button', className: 'only shut', onclick: closeEditor }, icon('x')), 'Tutup isian', 'Perubahan sudah tersimpan sendiri. Klik lagi langkahnya atau tekan Escape juga menutup.'));
   parts.push(el('div', { className: 'pair' }, explained('Aksi', 'action', Object.fromEntries(Object.entries(acts()).map(([k, v]) => [k, v[0]])), about, (k) => KIND[k], (k) => k === 'window' && step.action !== k && steps().some((s) => s.action === k)), input('Nama langkah', 'label')));
   if (needs) {
     const pick = hint(el('button', { type: 'button', className: 'only', disabled: busy, onclick: () => pickFor(step) }, icon('crosshair')),
@@ -2168,6 +2217,59 @@ function drawEditor() {
         store();
       }, onblur: (e) => (e.target.value = far) }))),
     el('p', { className: 'hint', textContent: '5 sampai 60. Misalnya 10 untuk sedikit, 50 untuk setengah layar. Yang cepat meluncur lebih jauh dari angkanya; di TikTok atau Reels biasanya pindah satu video.' }));
+  }
+  if (onPhone() && ['app', 'close'].includes(step.action)) {
+    const serial = account().serial;
+    const own = `Sesuai akun (${PLATFORM[account().kind][2]})`;
+    const text = el('span');
+    const state = el('p', { className: 'hint', role: 'status' });
+    const show = () => {
+      const list = installed[serial];
+      const now = appName(step.value) ? step.value : '';
+      const item = (value, name, look = 'squares-four') => [name, () => {
+        if (value !== now) save('value', value, true);
+        $('editor').querySelector('[data-key=app]')?.focus();
+      }, false, look, value === now];
+      const group = (label, system) => {
+        const some = (list ?? []).filter((a) => a.system === system);
+        return some.length ? [label, ...some.map((a) => item(`${a.name} (${a.package})`, a.name))] : [];
+      };
+      const has = !now || APPS.includes(now) || list?.some((a) => `${a.name} (${a.package})` === now);
+      const box = node.getBoundingClientRect();
+      menu(box.left, box.bottom + 4, [item('', own, PLATFORM[account().kind][1]), item('TikTok', 'TikTok', 'tiktok-logo'), item('Shopee', 'Shopee', 'shopee'),
+        ...(has ? [] : [item(now, list ? `${appName(now)} (tidak ada di HP ini)` : appName(now))]), ...group('Dipasang sendiri', false), ...group('Bawaan HP', true)], 'Cari aplikasi');
+      if (again.disabled) $('menu').querySelector('.none').textContent = 'Masih membaca aplikasi di HP…';
+    };
+    const node = el('button', { type: 'button', className: 'select', ariaHasPopup: 'menu', onclick: (event) => {
+      event.stopPropagation();
+      show();
+    } }, text, icon('caret-down'));
+    node.dataset.key = 'app';
+    text.textContent = appName(step.value) || own;
+    node.ariaLabel = `Aplikasi: ${text.textContent}`;
+    const again = hint(el('button', { type: 'button', className: 'only', onclick: () => read() }, icon('arrows-clockwise')), 'Muat ulang daftar', 'Baca lagi aplikasi yang terpasang di HP, misalnya setelah memasang yang baru.');
+    const read = async () => {
+      again.disabled = true;
+      state.textContent = 'Membaca aplikasi di HP…';
+      try {
+        installed[serial] = await invoke('phone_apps');
+        state.textContent = '';
+      } catch (error) {
+        state.textContent = `Aplikasi lain belum bisa ditampilkan: ${error}`;
+      }
+      again.disabled = false;
+      // Pilihannya sedang terbuka: tampilkan lagi dengan daftar yang baru, tanpa menghapus yang sudah diketik.
+      if (!node.isConnected || $('menu').hidden || opener !== node) return;
+      const typed = $('menu').querySelector('input').value;
+      node.focus();
+      show();
+      const search = $('menu').querySelector('input');
+      search.value = typed;
+      search.dispatchEvent(new Event('input'));
+    };
+    parts.push(el('div', { className: 'field' }, 'Aplikasi', el('div', { className: 'target' }, node, again)), state);
+    if (!installed[serial]) read();
+    if (step.action === 'app') parts.push(el('p', { className: 'hint', textContent: 'Publikasikan hanya berjalan di aplikasi akunnya. Kalau membuka aplikasi lain, buka lagi aplikasi akunnya sebelum Publikasikan.' }));
   }
   if (step.action === 'window') {
     parts.push(choice('Jendela', 'value', { Sembunyikan: 'Sembunyikan', Tampilkan: 'Tampilkan' }),
@@ -2227,6 +2329,31 @@ const mirror = createMirror($('live'), {
   },
 });
 
+/** Kualitas layar HP, berlaku untuk semua HP. Angkanya diatur di mirror.rs. */
+const QUALITY = {
+  tinggi: ['Tinggi', 'paling tajam', 'Maksimal 60 fps, sisi terpanjang 1600 px, bitrate 8 Mbps.'],
+  sedang: ['Sedang', 'cukup tajam', 'Maksimal 30 fps, sisi terpanjang 1280 px, bitrate 4 Mbps.'],
+  hemat: ['Hemat', 'paling ringan', 'Maksimal 24 fps, sisi terpanjang 800 px, bitrate 1,5 Mbps.'],
+};
+let quality = QUALITY[localStorage.getItem('quality')] ? localStorage.getItem('quality') : 'tinggi';
+const drawQuality = () => hint($('keyQuality'), `Kualitas layar: ${QUALITY[quality][0]}`, `${QUALITY[quality][2]} Klik untuk mengganti.`);
+drawQuality();
+$('keyQuality').onclick = (event) => {
+  event.stopPropagation();
+  const box = $('keyQuality').getBoundingClientRect();
+  menu(box.left, box.bottom, Object.entries(QUALITY).map(([key, [name, brief, info]]) => [`${name} (${brief})`, () => {
+    if (key === quality) return;
+    quality = key;
+    localStorage.setItem('quality', key);
+    drawQuality();
+    // Pengaturannya hanya bisa diberikan saat menyambung, jadi layarnya disambung ulang.
+    if (view.of) view.of = 'ganti kualitas';
+    followScreen();
+  }, false, 'monitor', key === quality, '', info]));
+  $('menu').style.top = `${Math.max(4, box.top - $('menu').offsetHeight - 6)}px`;
+  $('menu').querySelector('[aria-current=true]')?.focus();
+};
+
 /** Menyalakan dan mematikan layar berurutan, supaya perintah lama tidak mematikan sambungan baru. */
 let lane = Promise.resolve();
 /** Samakan sambungan layar dengan tab, akun, dan mode ringkas yang sekarang. */
@@ -2249,9 +2376,10 @@ function followScreen() {
 }
 async function connect(mine) {
   try {
-    await mirror.start();
+    await mirror.start(quality);
     if (mine !== view.turn) return;
     Object.assign(view, { state: 'tampil', since: Date.now() });
+    askLock(false);
   } catch (error) {
     if (mine !== view.turn) return;
     Object.assign(view, { state: 'gagal', error: String(error) });
@@ -2272,7 +2400,9 @@ function drawScreen() {
   $('keys').hidden = !!still;
   $('stillKeys').hidden = !still;
   $('screenAgain').disabled = !!still?.reading;
-  for (const button of $('keys').children) button.disabled = !live || running;
+  // Volume tidak mengganggu tugas, jadi tetap bisa diatur selagi tugas berjalan.
+  for (const button of $('keys').querySelectorAll('button')) button.disabled = !live || (running && button.id !== 'keyVolume');
+  if (!live) showVolume(false);
   const wait = still ? still.reading : view.state === 'menyambung';
   $('stage').classList.toggle('wait', !!wait);
   $('loading').hidden = !wait;
@@ -2300,6 +2430,87 @@ $('screenRetry').onclick = () => {
 for (const [id, name] of [['keyBack', 'kembali'], ['keyHome', 'beranda'], ['keyRecent', 'terakhir']]) $(id).onclick = () => {
   mirror.press(name);
   $('live').focus();
+};
+
+/** Ikonnya mengikuti keadaan HP: gembok terbuka berarti klik mengunci, gembok tertutup berarti klik membuka. */
+function drawLock(locked) {
+  setIcon($('keyLock'), locked ? 'lock-key' : 'lock-key-open');
+  hint($('keyLock'), locked ? 'Buka kunci HP' : 'Kunci HP', locked ? 'Menyalakan layar dan membuka kunci geser. PIN, pola, atau sidik jari harus dibuka sendiri di HP.' : 'Mematikan layar HP dan menguncinya.');
+}
+drawLock(false);
+let lockBusy = false;
+/** Baca keadaan kunci HP; dengan `flip`, balikkan dulu. */
+async function askLock(flip) {
+  if (lockBusy || view.state !== 'tampil') return;
+  lockBusy = true;
+  const { turn } = view;
+  try {
+    const locked = await invoke('mirror_lock', { flip });
+    if (turn === view.turn) drawLock(locked);
+  } catch (error) {
+    if (flip) notice(String(error), 'fail');
+  }
+  lockBusy = false;
+}
+$('keyLock').onclick = async () => {
+  // Pembacaan berkala yang sedang berjalan ditunggu, supaya kliknya tidak hilang.
+  while (lockBusy) await new Promise((done) => setTimeout(done, 50));
+  await askLock(true);
+  if (!$('keyLock').disabled) $('live').focus();
+};
+// HP juga bisa terkunci sendiri atau dibuka dengan tangan.
+setInterval(() => !running && !view.still && !document.hidden && askLock(false), 3000);
+
+function showVolume(on) {
+  $('volume').hidden = !on;
+  $('keyVolume').ariaExpanded = String(on);
+}
+function drawVolume() {
+  const { value, max } = $('volumeLevel');
+  $('volume').lastElementChild.textContent = `${Math.round((value / max) * 100)}%`;
+  setIcon($('keyVolume'), Number(value) ? 'speaker-high' : 'speaker-x');
+}
+$('keyVolume').onclick = async () => {
+  if (!$('volume').hidden) return showVolume(false);
+  try {
+    // Dibaca tiap dibuka, karena bisa diubah lewat tombol di HP.
+    const [now, max] = await invoke('mirror_volume');
+    Object.assign($('volumeLevel'), { max, value: now });
+    drawVolume();
+    showVolume(view.state === 'tampil');
+    $('volumeLevel').focus();
+  } catch (error) {
+    notice(String(error), 'fail');
+  }
+};
+addEventListener('pointerdown', (event) => {
+  if (!$('volume').hidden && !event.target.closest('.volume')) showVolume(false);
+}, true);
+$('volume').parentElement.onkeydown = (event) => {
+  if (event.key !== 'Escape' || $('volume').hidden) return;
+  event.preventDefault();
+  showVolume(false);
+  $('keyVolume').focus();
+};
+/** Selama digeser, hanya posisi terbaru yang dikirim setelah kiriman sebelumnya selesai. */
+let volumeNext = null;
+let volumeBusy = false;
+$('volumeLevel').oninput = async () => {
+  drawVolume();
+  volumeNext = Number($('volumeLevel').value);
+  if (volumeBusy) return;
+  volumeBusy = true;
+  try {
+    while (volumeNext !== null) {
+      const level = volumeNext;
+      volumeNext = null;
+      await invoke('mirror_volume', { level });
+    }
+  } catch (error) {
+    volumeNext = null;
+    notice(String(error), 'fail');
+  }
+  volumeBusy = false;
 };
 
 /** Bekukan layar HP dan tandai elemen langkah ini; dengan `pick`, klik memilih sasaran baru. */

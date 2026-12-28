@@ -27,7 +27,7 @@ Perlu Windows 10/11, Google Chrome, [Rust](https://rustup.rs), dan Node.js (hany
 
 - **Kelola** membuat, mengganti nama, menduplikat, dan menghapus tugas.
 - Di tiap baris, ikon putar mencoba langkah itu saja. Klik kanan lalu **Jalankan dari sini** menjalankan sampai selesai. Lebar kolom diatur dengan menyeret garis batasnya.
-- Klik langkah untuk mengubahnya di bawah daftar. Seret untuk memindahkan, Escape membatalkan.
+- Klik langkah untuk mengubahnya di bawah daftar, klik lagi untuk menutupnya. Seret untuk memindahkan, Escape membatalkan.
 - **Ekspor** dan **Impor** di menu titik tiga memindahkan tugas lewat file JSON, misalnya dari mode dev ke live. Isinya hanya langkah; akun, caption, dan jadwal tidak ikut. Impor selalu menambah tugas baru dan tidak menimpa yang ada.
 - Klik kanan untuk menyalin, menempel (juga ke tugas lain), mematikan, atau menghapus.
 - Keyboard: panah atas/bawah, Alt+panah memindahkan, Ctrl+C, Ctrl+V, Ctrl+D, Delete.
@@ -97,7 +97,7 @@ lewat panel bila sudah selesai.
 Tambah akun, pilih **TikTok di HP (USB)**, pilih HP-nya, lalu klik **Ambil dari HP** untuk mengisi username. Sebelum posting atau **Jalankan**, panel membuka profil TikTok dan berhenti bila yang login akun lain. USB debugging dan USB debugging (Security settings) harus aktif.
 
 - Galeri, caption, dan jadwal sama dengan Facebook. Link dibuang dan "link di bawah" menjadi "keranjang kuning". Produknya dicari di TikTok dengan judul dari Rupa Studio, atau dengan nama yang diketik sendiri bila videonya belum dipasang di sana.
-- Tab **Layar HP** menampilkan layar secara langsung dan bisa diklik, digeser, serta diketik. Layar hanya dikirim selama tab itu terbuka, dan hanya bisa dilihat saat tugas berjalan.
+- Tab **Layar HP** menampilkan layar secara langsung dan bisa diklik, digeser, serta diketik. Layar hanya dikirim selama tab itu terbuka, dan hanya bisa dilihat saat tugas berjalan. Di bawahnya ada tombol untuk mengunci atau membuka kunci HP, mengatur volume media HP, dan memilih kualitas layar (Tinggi, Sedang, Hemat).
 - **Pilih di HP** membekukan layar itu; klik elemennya di gambar. HP tidak ikut terketuk. Escape membatalkan.
 - **Pilih produk yang cocok** membuka produk di hasil pencarian satu per satu (paling banyak 5), karena TikTok menaruh isi Showcase sendiri di urutan teratas dan nama di daftarnya tidak terbaca. Merek dan nama modelnya harus sama; kata umum seperti "skort" atau "wanita" saja tidak cukup.
 - **Bila muncul** sampai **Akhir bagian** hanya dijalankan bila sasarannya tampil. Isi langkah "Tulis judul lagu" dan titik "Pakai lagu di baris 2" menentukan lagu pengganti.

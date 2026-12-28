@@ -141,6 +141,24 @@ impl Adb {
         Ok(())
     }
 
+    /// Layar mati, atau menyala tetapi masih terkunci.
+    pub fn locked(&self, serial: &str) -> Result<bool, String> {
+        let text = self.shell(serial, "dumpsys power | grep mWakefulness=; dumpsys window | grep isKeyguardShowing= || true")?;
+        if text.contains("mWakefulness=") { Ok(locked(&text)) } else { Err("Keadaan layar HP tidak terbaca.".into()) }
+    }
+
+    /// Matikan layar, yang sekaligus menguncinya.
+    pub fn sleep(&self, serial: &str) -> Result<(), String> {
+        self.shell(serial, "input keyevent KEYCODE_SLEEP").map(|_| ())
+    }
+
+    /// Volume media HP sekarang dan paling besarnya. Dengan `level`, diubah dulu.
+    pub fn volume(&self, serial: &str, level: Option<u32>) -> Result<(u32, u32), String> {
+        let ask = "cmd media_session volume --stream 3";
+        let set = level.map(|n| format!("{ask} --set {n}; ")).unwrap_or_default();
+        volume(&self.shell(serial, &format!("{set}{ask} --get"))?).ok_or_else(|| "Volume HP tidak terbaca.".into())
+    }
+
     /// Kirim video, lalu daftarkan ke galeri sebagai video terbaru. Dengan `reuse`, video yang
     /// sudah lengkap di HP tidak dikirim lagi dan hanya dinaikkan ke urutan teratas.
     pub fn send(&self, phone: &Phone, file: &Path, name: &str, reuse: bool) -> Result<u64, String> {
@@ -238,22 +256,18 @@ impl Adb {
     }
 
     /// Buka aplikasi pertama yang terpasang dari daftar paket. `fresh` membuang halaman yang sedang terbuka.
-    pub fn open(&self, serial: &str, packages: &[&str], fresh: bool) -> Result<(), String> {
+    pub fn open(&self, serial: &str, packages: &[String], fresh: bool) -> Result<(), String> {
         for package in packages {
-            let found = self
-                .shell(
-                    serial,
-                    &format!("cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {package}"),
-                )
-                .unwrap_or_default();
-            let Some(activity) = found.lines().last().map(str::trim).filter(|l| l.starts_with(package) && l.contains('/'))
-            else {
-                continue;
-            };
+            // Aplikasi dengan beberapa ikon (misalnya Kontak dan Telepon) tidak punya satu jawaban, jadi diambil ikon pertamanya.
+            let found = ["resolve-activity --brief", "query-activities --brief -a android.intent.action.MAIN"].iter().find_map(|ask| {
+                let text = self.shell(serial, &format!("cmd package {ask} -c android.intent.category.LAUNCHER {package}")).ok()?;
+                text.lines().map(str::trim).find(|l| l.starts_with(&format!("{package}/"))).map(String::from)
+            });
+            let Some(activity) = found else { continue };
             let command = format!(
                 "input keyevent KEYCODE_WAKEUP; am start {}-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {}",
                 if fresh { "--activity-clear-task " } else { "" },
-                quote(activity)
+                quote(&activity)
             );
             return self.shell(serial, &command).map(|_| ());
         }
@@ -322,6 +336,16 @@ fn free_bytes(line: &str) -> Option<u64> {
     line.split_whitespace().nth(3)?.parse::<u64>().ok().map(|kb| kb * 1024)
 }
 
+fn locked(text: &str) -> bool {
+    !text.contains("mWakefulness=Awake") || text.contains("isKeyguardShowing=true")
+}
+
+/// "volume is 49 in range [0..150]"
+fn volume(text: &str) -> Option<(u32, u32)> {
+    let (now, range) = text.rsplit_once("volume is ")?.1.split_once(" in range [")?;
+    Some((now.parse().ok()?, range.split_once(']')?.0.split_once("..")?.1.parse().ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,6 +377,20 @@ mod tests {
     #[test]
     fn quotes_for_shell() {
         assert_eq!(quote("a'b"), r"'a'\''b'");
+    }
+
+    #[test]
+    fn dark_or_guarded_screen_is_locked() {
+        assert!(!locked("  mWakefulness=Awake\n    isKeyguardShowing=false"));
+        assert!(locked("  mWakefulness=Awake\n    isKeyguardShowing=true"));
+        // Kuncinya baru terpasang beberapa saat setelah layar mati.
+        assert!(locked("  mWakefulness=Asleep\n    isKeyguardShowing=false"));
+    }
+
+    #[test]
+    fn reads_volume() {
+        assert_eq!(volume("[V] will get volume\n[V] Connecting to AudioService\n[V] volume is 49 in range [0..150]"), Some((49, 150)));
+        assert_eq!(volume("cmd: Can't find service: media_session"), None);
     }
 
     #[test]

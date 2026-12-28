@@ -103,6 +103,12 @@
         <button id="keyBack" class="only" data-icon="arrow-u-up-left" aria-label="Kembali" data-tip="Tombol Kembali di HP. Klik kanan di layar juga bisa."></button>
         <button id="keyHome" class="only" data-icon="house" aria-label="Beranda" data-tip="Tombol Beranda di HP."></button>
         <button id="keyRecent" class="only" data-icon="squares-four" aria-label="Aplikasi terakhir" data-tip="Daftar aplikasi yang terakhir dibuka di HP."></button>
+        <button id="keyLock" class="only" data-icon="lock-key-open"></button>
+        <button id="keyQuality" class="only" data-icon="monitor" aria-haspopup="menu"></button>
+        <span class="volume">
+          <button id="keyVolume" class="only" data-icon="speaker-high" aria-label="Volume HP" data-tip="Tampilkan atau sembunyikan pengatur volume media di HP." aria-expanded="false" aria-controls="volume"></button>
+          <span id="volume" hidden><input id="volumeLevel" type="range" min="0" aria-label="Volume media HP"><output for="volumeLevel"></output></span>
+        </span>
       </div>
       <div id="stillKeys" class="bar" hidden>
         <button id="screenAgain" data-icon="arrows-clockwise" aria-label="Ambil ulang" data-tip="Baca lagi layar HP yang sekarang. Perlu sekitar 5 detik.">Ambil ulang</button>

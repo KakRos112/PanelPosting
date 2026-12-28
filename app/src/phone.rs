@@ -30,6 +30,51 @@ pub fn app(kind: &str) -> &'static App {
     if kind == SHOPEE.kind { &SHOPEE } else { &TIKTOK }
 }
 
+/// Aplikasi mana pun di HP, untuk dibuka atau ditutup.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    name: String,
+    packages: Vec<String>,
+    /// Aplikasi yang membuka lagi halaman terakhirnya, jadi selalu dimulai bersih
+    fresh: bool,
+}
+impl From<&App> for Target {
+    fn from(app: &App) -> Self {
+        Target { name: app.name.into(), packages: app.packages.iter().map(|p| p.to_string()).collect(), fresh: app.kind == SHOPEE.kind }
+    }
+}
+
+/// Nama paket Android. Masuk ke perintah shell HP, jadi hanya huruf, angka, titik, dan garis bawah.
+pub fn is_package(text: &str) -> bool {
+    text.contains('.') && text.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
+/// Paket yang sudah punya pilihannya sendiri: TikTok dan Shopee.
+pub fn is_known(package: &str) -> bool {
+    TIKTOK.packages.contains(&package) || SHOPEE.packages.contains(&package)
+}
+
+/// Aplikasi yang dipilih di langkah Buka atau Tutup aplikasi: "TikTok", "Shopee", atau "YouTube (com.google.android.youtube)".
+/// Kosong atau tidak dikenal berarti aplikasi akunnya.
+fn chosen(value: &str, own: &'static App) -> Target {
+    let value = value.trim();
+    if let Some(app) = [&TIKTOK, &SHOPEE].into_iter().find(|a| a.name.eq_ignore_ascii_case(value)) {
+        return app.into();
+    }
+    match value.strip_suffix(')').and_then(|v| v.rsplit_once(" (")) {
+        Some((name, package)) if is_package(package) => Target { name: name.into(), packages: vec![package.into()], fresh: false },
+        _ => own.into(),
+    }
+}
+
+/// Aplikasi yang seharusnya tampil setelah `steps` dijalankan, untuk memulai dari tengah tugas.
+pub fn opened(steps: &[Step], own: &'static App) -> Target {
+    match steps.iter().rev().find(|s| !s.off && ["app", "share"].contains(&s.action.as_str())) {
+        Some(step) if step.action == "app" => chosen(&step.value, own),
+        _ => own.into(),
+    }
+}
+
 /// Alamat profil sendiri di dalam tiap aplikasi TikTok
 const PROFILE: [(&str, &str); 2] = [("com.ss.android.ugc.trill", "snssdk1180://user/profile"), ("com.zhiliaoapp.musically", "snssdk1233://user/profile")];
 /// Batas caption Shopee Video
@@ -53,6 +98,8 @@ const KEEP_DAYS: u32 = 3;
 
 pub struct Phone<'a> {
     pub app: &'static App,
+    /// Aplikasi yang terakhir dibuka tugasnya; bisa lain dari aplikasi akunnya
+    pub opened: Target,
     pub adb: &'a Adb,
     pub serial: &'a str,
     pub video: &'a str,
@@ -152,9 +199,9 @@ impl Phone<'_> {
         if self.stop.load(Ordering::SeqCst) { Err("Dihentikan.".into()) } else { Ok(()) }
     }
 
-    fn in_front(&self) -> Result<bool, String> {
+    fn in_front(&self, app: &Target) -> Result<bool, String> {
         let front = self.adb.foreground(self.serial)?;
-        Ok(self.app.packages.iter().any(|p| front.contains(p)))
+        Ok(app.packages.iter().any(|p| front.contains(&format!("{p}/"))))
     }
 
     /// Tunggu sampai sasaran tampil di layar.
@@ -164,7 +211,7 @@ impl Phone<'_> {
         }
         if step.by == "point" {
             // Titik buta terhadap isi layar, jadi paling tidak aplikasinya harus benar.
-            if !self.in_front()? {
+            if !self.in_front(&self.opened)? {
                 return Err("Aplikasi lain sedang terbuka di HP, jadi titiknya tidak ditekan.".into());
             }
             let (w, h) = self.adb.display(self.serial)?;
@@ -188,15 +235,14 @@ impl Phone<'_> {
     }
 
     /// Buka aplikasinya dari halaman awal.
-    fn launch(&self) -> Result<(), String> {
-        // Shopee membuka lagi halaman terakhirnya, jadi selalu dimulai bersih.
-        self.adb.open(self.serial, self.app.packages, self.app.kind == SHOPEE.kind)
+    fn launch(&self, app: &Target) -> Result<(), String> {
+        self.adb.open(self.serial, &app.packages, app.fresh)
     }
 
     /// Username yang sedang login di aplikasi HP, dibaca dari halaman profil sendiri.
     pub fn user(&self) -> Result<String, String> {
         if self.app.kind == SHOPEE.kind {
-            self.launch()?;
+            self.launch(&self.app.into())?;
             self.rest(5000)?;
             for target in [VIDEO_TAB, "6.7, 6.5"] {
                 let step = Step { by: "point".into(), target: target.into(), ..Default::default() };
@@ -335,13 +381,22 @@ impl Phone<'_> {
                 self.adb.share(self.serial, &adb::remote_name(Path::new(self.video))?, self.app.packages)?;
                 ok(format!("Video diserahkan ke {}", self.app.name))
             }
-            "app" => self.launch().map_err(Miss::Other).and_then(|_| ok(format!("{} terbuka", self.app.name))),
+            "app" => {
+                let app = chosen(value, self.app);
+                self.launch(&app).map_err(|e| format!("{}: {e}", app.name))?;
+                ok(format!("{} terbuka", app.name))
+            }
             "product" => self.product(step, value).and_then(ok),
             "close" => {
-                for package in self.app.packages {
+                let app = chosen(value, self.app);
+                for package in &app.packages {
                     self.shell(&format!("am force-stop {package}"))?;
                 }
-                ok(format!("{} ditutup", self.app.name))
+                ok(format!("{} ditutup", app.name))
+            }
+            "wake" => {
+                self.adb.wake(self.serial)?;
+                ok("Layar menyala dan kuncinya terbuka".into())
             }
             "home" => {
                 self.shell("input keyevent 3")?;
@@ -444,7 +499,7 @@ impl Phone<'_> {
             self.rest(1000)?;
             // Menahan layar tetap menyala selama video diunggah.
             self.shell("input keyevent KEYCODE_WAKEUP")?;
-            if !self.in_front()? {
+            if !self.in_front(&self.app.into())? {
                 continue;
             }
             if let (true, Some((_, stay)), true) = (left, self.app.home, self.at_home()?) {
@@ -466,9 +521,14 @@ impl Driver for Phone<'_> {
     fn act(&mut self, step: &Step, value: &str) -> Result<Done, String> {
         match self.one(step, value) {
             Ok(done) => {
+                match step.action.as_str() {
+                    "app" => self.opened = chosen(value, self.app),
+                    "share" => self.opened = self.app.into(),
+                    _ => {}
+                }
                 self.rest(match step.action.as_str() {
                     "share" => 2200,
-                    "app" => if self.app.kind == SHOPEE.kind { 5000 } else { 3200 },
+                    "app" => if self.opened.fresh { 5000 } else { 3200 },
                     "delay" | "if" | "halt" | "wait" => 0,
                     _ => 700,
                 })?;
@@ -486,7 +546,7 @@ impl Driver for Phone<'_> {
         if self.adb.hide_keyboard(self.serial)? {
             self.rest(700)?;
         }
-        if !self.in_front()? {
+        if !self.in_front(&self.app.into())? {
             return Err(format!("{} sedang tidak terbuka di HP.", self.app.name));
         }
         let node = self.locate(step)?;
@@ -814,6 +874,27 @@ mod tests {
         assert_eq!(brief(&task.steps), brief(&tiktok()));
         task.renew();
         assert_eq!(task.steps.len(), tiktok().len());
+    }
+
+    #[test]
+    fn app_step_can_open_another_app() {
+        for (value, want) in [("", "TikTok"), ("Shopee", "Shopee"), ("TikTok", "TikTok"), ("bawah 15", "TikTok"), ("YouTube (com.google.android.youtube)", "YouTube"), ("Catatan (lama) (com.miui.notes)", "Catatan (lama)")] {
+            assert_eq!(chosen(value, &TIKTOK).name, want, "{value}");
+        }
+        assert_eq!(chosen("YouTube (com.google.android.youtube)", &TIKTOK).packages, ["com.google.android.youtube"]);
+        // Tugas bisa berasal dari berkas orang lain, dan nama paketnya masuk ke shell HP.
+        for value in ["X (com.a; reboot)", "X (com.a$(id))", "X (com)", "X (com..a)", "X ()"] {
+            assert_eq!(chosen(value, &TIKTOK).name, "TikTok", "{value}");
+        }
+        assert_eq!(chosen("", &SHOPEE).name, "Shopee");
+        let step = |action: &str, value: &str, off: bool| Step { action: action.into(), value: value.into(), off, ..Default::default() };
+        let mut steps = vec![step("app", "Shopee", false), step("click", "", false)];
+        assert_eq!(opened(&steps, &TIKTOK).name, "Shopee");
+        assert_eq!(opened(&steps[..0], &TIKTOK).name, "TikTok");
+        steps.push(step("app", "TikTok", true));
+        assert_eq!(opened(&steps, &TIKTOK).name, "Shopee", "langkah yang dimatikan tidak dihitung");
+        steps.push(step("share", "", false));
+        assert_eq!(opened(&steps, &TIKTOK).name, "TikTok");
     }
 
     #[test]

@@ -144,6 +144,49 @@ pub fn paste(adb: &Adb, serial: &str, text: &str, replace: bool) -> Result<(), S
     Ok(())
 }
 
+/// Aplikasi di HP yang bisa dibuka.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Installed {
+    pub name: String,
+    pub package: String,
+    /// Bawaan HP, bukan dipasang sendiri
+    pub system: bool,
+}
+
+/// Nama aplikasi tidak bisa ditanyakan lewat perintah ADB biasa, tetapi server scrcpy bisa membacanya.
+pub fn apps(adb: &Adb, serial: &str) -> Result<Vec<Installed>, String> {
+    adb.on(serial, &["push", "--sync", &adb.dir.join("scrcpy-server").to_string_lossy(), JAR])?;
+    let text = adb.shell(serial, &format!("CLASSPATH={JAR} app_process / com.genymobile.scrcpy.Server {VERSION} list_apps=true cleanup=false"))?;
+    let list = installed(&text);
+    if list.is_empty() { Err("Daftar aplikasi HP tidak terbaca.".into()) } else { Ok(list) }
+}
+
+/// Baris seperti " * Chrome    com.android.chrome"; bintang berarti bawaan HP. Nama yang panjang membuat paketnya pindah ke baris berikutnya.
+fn installed(text: &str) -> Vec<Installed> {
+    let mut list: Vec<Installed> = Vec::new();
+    let mut open: Option<(String, bool)> = None;
+    for line in text.lines().map(str::trim_end) {
+        let (body, system) = match (line.strip_prefix(" * "), line.strip_prefix(" - ")) {
+            (Some(body), _) => (body.trim(), true),
+            (_, Some(body)) => (body.trim(), false),
+            _ => match open.take() {
+                Some((name, system)) if crate::phone::is_package(line.trim()) => {
+                    list.push(Installed { name, package: line.trim().into(), system });
+                    continue;
+                }
+                _ => continue,
+            },
+        };
+        open = None;
+        match body.rsplit_once(char::is_whitespace) {
+            Some((name, package)) if crate::phone::is_package(package) => list.push(Installed { name: name.trim().into(), package: package.into(), system }),
+            _ => open = Some((body.into(), system)),
+        }
+    }
+    list.sort_by_key(|a| a.name.to_lowercase());
+    list
+}
+
 /// Layar HP yang sedang tampil. Dilepas berarti dimatikan.
 pub struct Mirror {
     pub serial: String,
@@ -164,11 +207,21 @@ impl Drop for Mirror {
     }
 }
 
+/// Pengaturan video menurut pilihan di panel. Yang tidak dikenal berarti Tinggi.
+fn quality(name: &str) -> &'static str {
+    match name {
+        "sedang" => "max_size=1280 max_fps=30 video_bit_rate=4000000",
+        "hemat" => "max_size=800 max_fps=24 video_bit_rate=1500000",
+        _ => "max_size=1600 max_fps=60 video_bit_rate=8000000",
+    }
+}
+
 impl Mirror {
     /// `show` menerima paket video utuh beserta kepala 12 byte, lalu paket kosong saat berakhir.
     pub fn start(
         adb: &Adb,
         serial: &str,
+        level: &str,
         show: impl Fn(Vec<u8>) -> bool + Send + 'static,
         copied: impl Fn(String) + Send + 'static,
     ) -> Result<Self, String> {
@@ -178,7 +231,7 @@ impl Mirror {
             adb,
             serial,
             &target,
-            "video=true video_codec=h264 max_size=1600 max_fps=60 video_bit_rate=8000000 stay_awake=true",
+            &format!("video=true video_codec=h264 {} stay_awake=true", quality(level)),
         )?;
         let mut video = server.first()?;
         let control = server.connect().map_err(|e| e.to_string())?;
@@ -289,6 +342,14 @@ fn message(text: &str, sequence: u64) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_installed_apps() {
+        let text = "[server] INFO: Device: [Xiaomi] Redmi (Android 12)\r\n[server] List of apps:\r\n * YouTube                        com.google.android.youtube\r\n - by.U                           com.byu.id\r\n - Nama yang panjang sekali sampai penuh\r\n                                  com.contoh.panjang\r\n";
+        let found: Vec<_> = installed(text).into_iter().map(|a| (a.name, a.package, a.system)).collect();
+        let want = [("by.U", "com.byu.id", false), ("Nama yang panjang sekali sampai penuh", "com.contoh.panjang", false), ("YouTube", "com.google.android.youtube", true)];
+        assert_eq!(found, want.map(|(n, p, s)| (n.to_string(), p.to_string(), s)));
+    }
 
     #[test]
     fn length_counts_bytes_not_characters() {

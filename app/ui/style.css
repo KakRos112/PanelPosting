@@ -80,6 +80,12 @@ body:not([data-kind=tiktok]) .tiktok, body:not([data-kind=tiktok], [data-kind=sh
 #loading[hidden] { display: none; }
 #loading .icon { width: 24px; height: 24px; color: var(--blue); }
 #keys, #stillKeys { justify-content: center; margin: 0; }
+/* Melayang di atas tombolnya, supaya tombol lain tidak bergeser. */
+#keys { position: relative; }
+.volume { display: flex; }
+#volume { position: absolute; z-index: 3; bottom: calc(100% + 8px); left: 50%; translate: -50%; max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0005; }
+#volume input { flex: 0 1 180px; min-width: 0; margin: 0; padding: 0; accent-color: var(--blue); cursor: pointer; }
+#volume output { flex: none; width: 4ch; color: var(--dim); font-size: 13px; }
 
 /* Lebarnya tetap, supaya tombol di sebelahnya tidak bergeser saat pindah akun. */
 #account { flex: 1; min-width: 0; font-weight: 600; }
@@ -204,6 +210,7 @@ menu [aria-current=true] { font-weight: 600; box-shadow: inset 3px 0 var(--blue)
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .target { display: flex; gap: 8px; margin-top: 4px; }
 .target input { flex: 1; min-width: 0; }
+.field .target .select { flex: 1; min-width: 0; margin-top: 0; }
 .checks { display: flex; gap: 16px; }
 .checks input { margin: 0 6px 0 0; vertical-align: -2px; }
 
@@ -215,6 +222,10 @@ menu button[data-platform] + button { margin-top: 3px; }
 menu button[data-platform]:hover { filter: brightness(1.15); }
 menu button[data-platform]:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
 menu button[data-platform][aria-current=true] { box-shadow: inset 4px 0 #fff; }
+menu.find { align-content: start; max-height: min(460px, calc(100vh - 8px)); padding-top: 0; }
+menu > input { position: sticky; top: 0; z-index: 1; width: 100%; margin: 4px 0; box-shadow: 0 -4px var(--card), 0 4px var(--card); }
+menu .group { margin: 8px 0 2px; padding: 0 10px; color: var(--dim); font-size: 12px; font-weight: 600; }
+menu .none { margin: 0; padding: 6px 10px 8px; color: var(--dim); }
 menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 dialog { width: min(520px, 92vw); border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 18px; }
 dialog::backdrop { background: #0007; }
