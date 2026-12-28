@@ -866,16 +866,44 @@ async function shoot(video) {
   }
 }
 
+const waits = new Map(); // gambar yang sedang disiapkan, supaya video yang sama tidak dibaca dua kali
+let turn = Promise.resolve();
 async function thumb(video) {
   const key = thumbKey(video);
-  if (!thumbs.has(key)) {
-    const store = await caches.open(THUMBS);
-    const saved = await store.match(key);
-    const blob = saved ? await saved.blob() : await shoot(video);
-    if (!saved) await store.put(key, new Response(blob));
-    thumbs.set(key, URL.createObjectURL(blob));
+  if (thumbs.has(key)) return thumbs.get(key);
+  if (!waits.has(key)) waits.set(key, readThumb(video, key).finally(() => waits.delete(key)));
+  return waits.get(key);
+}
+async function readThumb(video, key) {
+  const store = await caches.open(THUMBS);
+  const saved = await store.match(key);
+  let blob;
+  if (saved) blob = await saved.blob();
+  else {
+    const shot = turn.then(() => shoot(video));
+    turn = shot.catch(() => {});
+    blob = await shot;
+    await store.put(key, new Response(blob));
   }
-  return thumbs.get(key);
+  const url = URL.createObjectURL(blob);
+  thumbs.set(key, url);
+  return url;
+}
+
+/** Waktu file semua video di daftar Posting, dari sumber mana pun; null berarti filenya sudah tidak ada. */
+let postFiles = {};
+let filing = null;
+function readPostFiles() {
+  return (filing ??= invoke('posting_files').then((files) => {
+    const changed = Object.keys(files).some((path) => files[path] !== postFiles[path]);
+    postFiles = files;
+    for (const { video } of data.postings) postFiles[video] ??= null;
+    return changed;
+  }).finally(() => (filing = null)));
+}
+/** Daftar Posting bisa berisi video dari sumber yang sedang tidak dibuka. */
+function showPostFiles() {
+  readPostFiles().then((changed) => changed && showPosts(), () => {});
 }
 
 async function makeThumbs() {
@@ -890,9 +918,11 @@ async function makeThumbs() {
   making = false;
 }
 
-/** Buang gambar milik video yang sudah tidak ada di folder. */
+/** Buang gambar milik video yang sudah tidak ada di folder maupun di daftar Posting. */
 async function tidy() {
   const keep = new Set(videos.map(thumbKey));
+  await readPostFiles();
+  for (const [path, time] of Object.entries(postFiles)) if (time !== null) keep.add(thumbKey({ path, time }));
   for (const [key, url] of thumbs) {
     if (keep.has(key)) continue;
     URL.revokeObjectURL(url);
@@ -1308,6 +1338,7 @@ async function loadVideos() {
     if ((book()?.id ?? '') !== source) return;
     videos = list;
     loaded = source;
+    showPostFiles();
     if (source) await readSheet();
     else tidy().catch(() => {});
     // Video dari sumber lain tidak boleh tertinggal sebagai pilihan, karena tombol Jalankan akan mengunggahnya.
@@ -1941,8 +1972,8 @@ function ownerTag(owner, id) {
 }
 function postRow(post) {
   const picture = el('img', { className: 'thumb', alt: '' });
-  const video = videos.find((v) => v.path === post.video);
-  if (video) thumb(video).then((src) => (picture.src = src), () => {});
+  const stamp = postFiles[post.video];
+  if (stamp != null) thumb({ path: post.video, time: stamp }).then((src) => (picture.src = src), () => {});
   const from = product(post.video);
   const title = `${from ? `${from.code} · ` : ''}${fileName(post.video)}`;
   const owner = account(post.account);
@@ -2066,6 +2097,7 @@ function showPosts() {
   mark();
   if (book() && loaded === book().id) showSheet();
   if ($('postsPane').hidden) return;
+  if (data.postings.some((p) => !(p.video in postFiles))) showPostFiles();
   showPlaces();
   const shown = data.postings.filter(placed);
   for (const chip of $('postFilter').children) {

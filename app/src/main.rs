@@ -604,6 +604,11 @@ fn video_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
+/// Kapan file terakhir diubah, dalam milidetik.
+fn modified(path: &Path) -> u64 {
+    path.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_millis() as u64)
+}
+
 /// Video di folder konten atau folder sumber Excel, terbaru dulu.
 #[tauri::command(async)]
 fn videos(app: Shared, source: String) -> Result<Vec<Video>, String> {
@@ -617,7 +622,7 @@ fn videos(app: Shared, source: String) -> Result<Vec<Video>, String> {
             path: p.display().to_string(),
             name: text(p.file_name()),
             group: p.parent().filter(|d| **d != root).map(|d| text(d.file_name())).unwrap_or_default(),
-            time: p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_millis() as u64),
+            time: modified(p),
         })
         .collect();
     list.sort_by_key(|v| std::cmp::Reverse(v.time));
@@ -638,6 +643,26 @@ fn posting_video(handle: tauri::AppHandle, app: Shared, id: String) -> Result<St
     }
     handle.asset_protocol_scope().allow_file(&path).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+/// Semua video di daftar Posting, dari sumber mana pun, untuk gambar kecilnya. Nilainya waktu file, atau kosong bila filenya sudah tidak ada.
+#[tauri::command(async)]
+fn posting_files(handle: tauri::AppHandle, app: Shared) -> Result<std::collections::HashMap<String, Option<u64>>, String> {
+    let scope = handle.asset_protocol_scope();
+    let mut files = std::collections::HashMap::new();
+    for post in app.data().postings {
+        if files.contains_key(&post.video) {
+            continue;
+        }
+        let path = Path::new(&post.video);
+        let there = path.is_file();
+        if there && !scope.is_allowed(path) {
+            scope.allow_file(path).map_err(|e| e.to_string())?;
+        }
+        let time = there.then(|| modified(path));
+        files.insert(post.video, time);
+    }
+    Ok(files)
 }
 
 #[tauri::command(async)]
@@ -1528,7 +1553,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_apps, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste, mirror_lock, mirror_volume,
-            open_chrome, close_chrome, import_cookies, videos, set_folder, pick_folder, select_source, save_source, delete_source, read_source, fill_source, set_source_time, set_source_content, open_source, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, read_shot, view::compact, view::to_tray
+            open_chrome, close_chrome, import_cookies, videos, set_folder, pick_folder, select_source, save_source, delete_source, read_source, fill_source, set_source_time, set_source_content, open_source, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, posting_files, read_shot, view::compact, view::to_tray
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")
