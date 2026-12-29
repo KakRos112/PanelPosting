@@ -2156,11 +2156,11 @@ function panelPosts() {
 const TABS = { content: ['tabContent', 'contentPane'], studio: ['tabStudio', 'studioPane'], make: ['tabMake', 'makePane'], posts: ['tabPosts', 'postsPane'], screen: ['tabScreen', 'screenPane'] };
 let tab = 'content';
 const studio = createStudio({ icon, hint, notice, presetSent: () => showTab('make'), makeVideos: (ids) => { showTab('make'); produce.pick(ids); }, posts: panelPosts });
-const produce = createProduce({ el, icon, hint, notice, submit, menu, dragPick, studio, copier, thumb, openFilm, closeOutside, videosChanged: async () => { await loadVideos(); await sync(); } });
+const produce = createProduce({ showTab, el, icon, hint, notice, submit, menu, dragPick, studio, copier, thumb, openFilm, closeOutside, videosChanged: async () => { await loadVideos(); await sync(); } });
 function showTab(name) {
   tab = name;
   studio.show(name);
-  produce.show(name === 'make');
+  produce.show(name);
   stopFilm();
   for (const [key, [button, pane]] of Object.entries(TABS)) {
     $(pane).hidden = key !== name;

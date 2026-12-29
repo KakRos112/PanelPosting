@@ -41,6 +41,8 @@ function syncPlace() {
 }
 const locked = new Set();
 const saving = new Set();
+/** Selesai setelah foto yang dikunci terpasang lagi, juga bila penyimpanannya gagal dibaca. */
+const restoring = [];
 function photoStore(key, action, value) {
   return new Promise((resolve,reject)=>{
     const open = indexedDB.open("rupa-photos",1);
@@ -213,14 +215,14 @@ for (const [key, title, symbol] of [
     }
   };
   zones[key]();
-  if(lock) photoStore(key,"get").then(photo=>{
+  if(lock) restoring.push(photoStore(key,"get").then(photo=>{
     if(!photo || files[key].length) return;
     files[key]=[photo];
     inputGallery.save(key, photo);
     locked.add(key);
     if(selected?.key===key) selectBox(null);
     zones[key]();
-  }).catch(()=>{lock.disabled=true;lock.title="Penyimpanan browser tidak tersedia";});
+  }).catch(()=>{lock.disabled=true;lock.title="Penyimpanan browser tidak tersedia";}));
 }
 const pasteHelp = "Gambar belum terbaca. Pilih Salin gambar pada foto atau gunakan Win + Shift + S, lalu tekan Ctrl+V. Untuk file dari Explorer, seret file ke kotak foto.";
 async function pasteImage(key,index) {

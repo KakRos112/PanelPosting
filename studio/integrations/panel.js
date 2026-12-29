@@ -9,7 +9,9 @@ const photos = ["face", "ref", "location"];
 module.exports = ({ root, upload, readSettings, readPhotos }) => {
   const router = express.Router();
   const folder = path.join(root, "panel-presets");
-  const waiting = () => {
+  // `live` presets are the form as it is right now, asked for by the panel. They
+  // are read by id and never show up in the list of presets waiting to be collected.
+  const waiting = (live = false) => {
     if (!fs.existsSync(folder)) return [];
     return fs.readdirSync(folder).filter((id) => idPattern.test(id)).flatMap((id) => {
       try {
@@ -17,7 +19,7 @@ module.exports = ({ root, upload, readSettings, readPhotos }) => {
       } catch {
         return [];
       }
-    }).sort((a, b) => a.time - b.time);
+    }).filter((preset) => !!preset.live === live).sort((a, b) => a.time - b.time);
   };
   router.post("/presets", upload, async (req, res) => {
     const name = String(req.body.name || "").trim().slice(0, 60);
@@ -33,7 +35,11 @@ module.exports = ({ root, upload, readSettings, readPhotos }) => {
       time: Date.now(),
       name,
       ratio: "9:16",
+      ...(req.body.live === "true" && { live: true }),
     };
+    // Only the newest form matters; an older one was never collected.
+    if (preset.live)
+      for (const old of waiting(true)) fs.rmSync(path.join(folder, old.id), { recursive: true, force: true });
     const target = path.join(folder, preset.id);
     fs.mkdirSync(target, { recursive: true });
     for (const [file, data] of images) fs.writeFileSync(path.join(target, file), data);
@@ -43,6 +49,11 @@ module.exports = ({ root, upload, readSettings, readPhotos }) => {
     res.json({ id: preset.id });
   });
   router.get("/presets", (req, res) => res.set("Cache-Control", "no-store").json(waiting()));
+  router.get("/presets/:id", (req, res) => {
+    const found = [...waiting(), ...waiting(true)].find((preset) => preset.id === req.params.id);
+    if (!found) return res.sendStatus(404);
+    res.set("Cache-Control", "no-store").json(found);
+  });
   router.get("/presets/:id/:photo", (req, res) => {
     const { id, photo } = req.params;
     if (!idPattern.test(id) || !photos.includes(photo)) return res.sendStatus(404);

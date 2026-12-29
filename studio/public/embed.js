@@ -3,10 +3,30 @@ const embed = { inside: window.parent !== window, shown: true, posts: {}, send()
 if (embed.inside) {
   document.documentElement.classList.add("in-panel");
   embed.send = (message) => window.parent.postMessage({ from: "studio", ...message }, "*");
+  // The panel asks for the form as it is now, to use it for several products.
+  const giveSettings = async (request) => {
+    try {
+      await Promise.all(restoring);
+      if (!files.face.length) throw Error("Pasang foto wajah di tab Studio dulu.");
+      if (["placeCustom", "lightCustom"].some((key) => !$(key).hidden && !$(key).value.trim()))
+        throw Error("Isi dulu latar atau pencahayaan yang ditulis sendiri di tab Studio.");
+      const data = settingsData(false);
+      // The list of poses may still be loading; the choice itself is remembered.
+      if (!data.get("poseId")) data.set("poseId", localStorage.getItem("rupa-pose") || "");
+      data.append("name", "Pengaturan Studio");
+      data.append("live", "true");
+      const { id } = await api("panel/presets", data);
+      embed.send({ settings: request, id });
+    } catch (e) {
+      embed.send({ settings: request, error: e.message });
+    }
+  };
   // The panel says whether its Studio tab is open, so a hidden page stops
   // asking for updates and Codex may go to sleep.
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
+    if (event.data?.openForm) location.hash = "studio";
+    if (event.data?.giveSettings) giveSettings(event.data.giveSettings);
     if (event.data?.posts) {
       embed.posts = event.data.posts;
       document.dispatchEvent(new Event("panel-posts"));

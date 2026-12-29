@@ -20,11 +20,16 @@ pub struct Preset {
     pub id: String,
     pub name: String,
     pub duration: u32,
-    /// Hasil di riwayat Rupa Studio yang diikuti; kosong untuk kiriman "Pakai di Panel"
+    /// Hasil di riwayat Rupa Studio yang diikuti, `FORM`, atau `ADJUSTED`; kosong untuk kiriman "Pakai di Panel"
     source: String,
     fields: BTreeMap<String, String>,
     images: Vec<String>,
 }
+
+/// Asal setelan yang disalin dari formulir Studio.
+const FORM: &str = "formulir";
+/// Asal setelan yang diubah sedikit di dialog, untuk satu kali jalan.
+const ADJUSTED: &str = "ubahan";
 
 /// Akun pertama memakai folder profil yang sudah ada sebelum akun Flow bisa lebih dari satu.
 const FIRST: &str = "utama";
@@ -1021,7 +1026,7 @@ pub fn produce_photo(id: String, index: u32) -> Result<String> {
     rupa::bytes(rupa::port(), &format!("/api/shopee/{}/{index}", safe(&id)?)).map(|b| data_url(&b))
 }
 
-/// Gambar kecil. `kind`: produk, setelan, riwayat (hasil di Studio), gambar (satu gambar, `<hasil>-<nomor>`),
+/// Gambar kecil. `kind`: produk, setelan, wajah, referensi, atau tempat (foto di satu setelan), riwayat (hasil di Studio), gambar (satu gambar, `<hasil>-<nomor>`),
 /// besar (gambar yang sama, cukup besar untuk diperiksa), atau hasil (gambar utuh yang akan diperiksa).
 #[tauri::command(async)]
 pub fn produce_image(app: Shared, kind: String, id: String) -> Result<String> {
@@ -1040,7 +1045,10 @@ pub fn produce_image(app: Shared, kind: String, id: String) -> Result<String> {
             rupa::bytes(port, &format!("/media/{job}/result-{index}.png"))?
         }
         "riwayat" => rupa::bytes(port, &format!("/media/{id}/result-0.png"))?,
-        "setelan" => std::fs::read(studio.dir.join("setelan").join(id).join("contoh.png")).map_err(|e| e.to_string())?,
+        "setelan" | "wajah" | "referensi" | "tempat" => {
+            let name = match kind.as_str() { "wajah" => "face", "referensi" => "ref", "tempat" => "location", _ => "contoh" };
+            std::fs::read(studio.dir.join("setelan").join(id).join(format!("{name}.png"))).map_err(|e| e.to_string())?
+        }
         _ => return Err("Gambar tidak dikenal.".into()),
     };
     std::fs::create_dir_all(studio.dir.join("kecil")).map_err(|e| e.to_string())?;
@@ -1171,6 +1179,59 @@ pub fn produce_style(app: Shared, job: String) -> Result<Value> {
         Ok(())
     })?;
     Ok(json!({ "id": id, "state": studio.snapshot() }))
+}
+
+/// Salin isi formulir Studio yang baru saja dikirim halamannya. Isi yang sama persis tidak disalin dua kali.
+#[tauri::command(async)]
+pub fn produce_form(app: Shared, id: String) -> Result<Value> {
+    let (studio, port, sent) = (&app.studio, rupa::port(), safe(&id)?);
+    let form = rupa::get(port, &format!("/api/panel/presets/{sent}"))?;
+    let (duration, fields, images) = recipe(&form)?;
+    let photos = images.iter().map(|n| rupa::bytes(port, &format!("/api/panel/presets/{sent}/{n}")).map(|b| (n.clone(), b))).collect::<Result<Vec<_>>>()?;
+    let _ = rupa::post(port, &format!("/api/panel/presets/{sent}/taken"), "application/json", b"{}");
+    let id = studio.keep_form(sent, duration, fields, photos)?;
+    Ok(json!({ "id": id, "state": studio.snapshot() }))
+}
+
+/// Salinan setelan `id` dengan beberapa isian diganti. Setelan aslinya tidak berubah.
+#[tauri::command(async)]
+pub fn produce_adjust(app: Shared, id: String, changes: BTreeMap<String, String>) -> Result<Value> {
+    let id = app.studio.adjust(&id, changes)?;
+    Ok(json!({ "id": id, "state": app.studio.snapshot() }))
+}
+
+/// Gaya Clone Pose yang tersimpan di Studio.
+#[tauri::command(async)]
+pub fn produce_poses() -> Result<Vec<Value>> {
+    let list = rupa::get(rupa::port(), "/api/prompts")?;
+    Ok(list.as_array().into_iter().flatten().filter(|p| !p["pose"].is_null()).map(|p| json!({ "id": p["id"].to_string(), "title": p["title"] })).collect())
+}
+
+/// Terapkan perubahan dari dialog. Kosong berarti isiannya dihapus.
+fn tweak(mut fields: BTreeMap<String, String>, changes: BTreeMap<String, String>) -> Result<(u32, BTreeMap<String, String>)> {
+    for (name, value) in changes {
+        if !["motion", "poseId", "place", "light", "duration", "notes"].contains(&name.as_str()) {
+            return Err(format!("Isian {name} tidak bisa diubah di sini."));
+        }
+        let value = value.trim();
+        if value.is_empty() { fields.remove(&name) } else { fields.insert(name, value.into()) };
+    }
+    if fields.get("motion").is_some_and(|m| m == "clone") {
+        if !fields.contains_key("poseId") {
+            return Err("Pilih gaya tersimpannya dulu.".into());
+        }
+        fields.entry("poseMode".into()).or_insert_with(|| "auto".into());
+    } else {
+        fields.remove("poseId");
+        fields.remove("poseMode");
+    }
+    for (name, label) in [("place", "latar tempat"), ("light", "pencahayaan")] {
+        if !fields.contains_key(name) {
+            return Err(format!("Isi {label}nya dulu."));
+        }
+    }
+    let duration = fields.get("duration").and_then(|d| d.parse().ok()).filter(|d| *d == 8 || (10..=15).contains(d)).ok_or("Durasinya tidak dikenal.")?;
+    Ok((duration, fields))
 }
 
 /// Ambil setelan yang dikirim lewat tombol "Pakai di Panel" di Rupa Studio.
@@ -1361,12 +1422,16 @@ pub fn produce_use(app: Shared, picks: Vec<Pick>) -> Result<Value> {
 
 /// Yang akan terjadi bila produk-produk ini dijalankan. Tidak mengubah apa pun.
 #[tauri::command(async)]
-pub fn produce_plan(app: Shared, ids: Vec<String>, goal: Goal, style: Option<String>) -> Result<Value> {
-    plan(&app.studio, &ids, goal, style.as_deref())
+pub fn produce_plan(app: Shared, ids: Vec<String>, goal: Goal, style: Option<String>, seconds: Option<u32>) -> Result<Value> {
+    plan(&app.studio, &ids, goal, style.as_deref(), seconds)
 }
 
-fn plan(studio: &Studio, ids: &[String], goal: Goal, style: Option<&str>) -> Result<Value> {
-    let book = studio.book();
+/// `seconds`: durasi yang diganti di dialog dan belum disimpan ke setelan mana pun.
+fn plan(studio: &Studio, ids: &[String], goal: Goal, style: Option<&str>, seconds: Option<u32>) -> Result<Value> {
+    let mut book = studio.book();
+    if let (Some(seconds), Some(preset)) = (seconds, book.presets.iter_mut().find(|p| Some(p.id.as_str()) == style)) {
+        preset.duration = seconds;
+    }
     let (mut credits, mut problems) = (0, Vec::new());
     for id in ids {
         match ready(studio, &book, id, goal, style) {
@@ -1405,13 +1470,17 @@ fn fresh(item: &Item) -> Item {
 }
 
 /// `style`: gaya untuk gambar yang dibuat, sekaligus menjadi pilihan awal berikutnya.
+/// `base`: pilihan awal berikutnya bila `style` hanya untuk kali ini.
 /// `check`: periksa gambarnya dulu sebelum dibuatkan video. Tanpa itu, pilihan sebelumnya yang dipakai.
 /// `music`: lagu untuk semua produk ini, kosong berarti bergantian. Tanpa itu, pilihan tiap produk yang dipakai.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
-pub fn produce_start(handle: AppHandle, app: Shared, ids: Vec<String>, goal: Goal, style: Option<String>, flow: Option<String>, switch: Option<bool>, music: Option<String>, check: Option<bool>) -> Result<Value> {
+pub fn produce_start(handle: AppHandle, app: Shared, ids: Vec<String>, goal: Goal, style: Option<String>, base: Option<String>, flow: Option<String>, switch: Option<bool>, music: Option<String>, check: Option<bool>) -> Result<Value> {
     if !ids.is_empty() {
         app.studio.enqueue(&ids, goal, style, flow, switch, music, check)?;
+        if let Some(base) = base {
+            app.studio.return_to(&base)?;
+        }
         app.studio.tidy();
     }
     begin(&handle);
@@ -1430,6 +1499,58 @@ impl Studio {
             now.halt = format!("Berikutnya memakai akun Flow {}. Klik Lanjutkan.", account.name);
             now.account = account.id;
         }
+    }
+
+    fn keep_form(&self, id: &str, duration: u32, fields: BTreeMap<String, String>, photos: Vec<(String, Vec<u8>)>) -> Result<String> {
+        let images: Vec<String> = photos.iter().map(|(n, _)| n.clone()).collect();
+        let folder = |id: &str| self.dir.join("setelan").join(id);
+        let same = |p: &&Preset| {
+            p.source == FORM && p.fields == fields && p.images == images && photos.iter().all(|(n, b)| std::fs::read(folder(&p.id).join(format!("{n}.png"))).is_ok_and(|old| old == *b))
+        };
+        if let Some(known) = self.book().presets.iter().find(same) {
+            return Ok(known.id.clone());
+        }
+        // Dialog yang dibuka lalu dibatalkan tidak meninggalkan salinan.
+        self.tidy();
+        // Belum ada hasil gambarnya, jadi gayanya yang ditampilkan.
+        let shown = photos.iter().find(|(n, _)| n == "ref").or(photos.first()).ok_or("Foto wajahnya belum ada.")?;
+        let files = photos.iter().map(|(n, b)| (format!("{n}.png"), b)).chain([("contoh.png".into(), &shown.1)]);
+        self.add_preset(files, Preset { id: id.into(), name: "Pengaturan Studio".into(), duration, source: FORM.into(), fields: fields.clone(), images: images.clone() })
+    }
+
+    fn adjust(&self, id: &str, changes: BTreeMap<String, String>) -> Result<String> {
+        let base = self.book().presets.into_iter().find(|p| p.id == id).ok_or("Setelan gambarnya sudah dihapus. Pilih yang lain.")?;
+        let (duration, fields) = tweak(base.fields.clone(), changes)?;
+        let from = self.dir.join("setelan").join(safe(&base.id)?);
+        let files = base.images.iter().map(String::as_str).chain(["contoh"]).map(|n| {
+            let name = format!("{n}.png");
+            std::fs::read(from.join(&name)).map(|b| (name, b)).map_err(|_| format!("Gambar {n} di setelan {} hilang.", base.name))
+        });
+        let files = files.collect::<Result<Vec<_>>>()?;
+        self.add_preset(files, Preset { id: uuid::Uuid::new_v4().to_string(), name: format!("{} (diubah)", base.name), duration, source: ADJUSTED.into(), fields, images: base.images.clone() })
+    }
+
+    fn add_preset<B: AsRef<[u8]>>(&self, files: impl IntoIterator<Item = (String, B)>, preset: Preset) -> Result<String> {
+        let (id, to) = (preset.id.clone(), self.dir.join("setelan").join(&preset.id));
+        let saved = std::fs::create_dir_all(&to)
+            .and_then(|_| files.into_iter().try_for_each(|(name, bytes)| std::fs::write(to.join(name), bytes)))
+            .map_err(|e| format!("Setelannya tidak bisa disalin: {e}"))
+            .and_then(|_| self.change(|b| { b.presets.push(preset); Ok(()) }));
+        if let Err(e) = saved {
+            let _ = std::fs::remove_dir_all(&to);
+            return Err(e);
+        }
+        Ok(id)
+    }
+
+    /// Pilihan awal berikutnya. Produk yang baru masuk antrean sudah mencatat setelannya sendiri.
+    fn return_to(&self, base: &str) -> Result<()> {
+        self.change(|b| {
+            if b.presets.iter().any(|p| p.id == base) {
+                b.preset = base.into();
+            }
+            Ok(())
+        })
     }
 
     /// Buang salinan hasil Studio yang tidak dipakai produk mana pun. Kiriman "Pakai di Panel" dihapus sendiri oleh pengguna.
@@ -1770,6 +1891,38 @@ mod tests {
     }
 
     #[test]
+    fn small_changes_apply_once_and_the_form_is_copied_once() {
+        let (dir, studio) = studio("formulir");
+        let (duration, fields, _) = recipe(&job()).unwrap();
+        let photos = |n: u8| vec![("face".to_string(), vec![n]), ("ref".into(), vec![9])];
+        let form = studio.keep_form("f1", duration, fields.clone(), photos(1)).unwrap();
+        assert_eq!(studio.keep_form("f2", duration, fields.clone(), photos(1)).unwrap(), "f1", "isi yang sama tidak disalin lagi");
+        assert_eq!(std::fs::read(studio.dir.join("setelan/f1/contoh.png")).unwrap(), [9]);
+
+        let change = |list: &[(&str, &str)]| list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<BTreeMap<_, _>>();
+        let other = studio.adjust(&form, change(&[("motion", "lifestyle"), ("duration", "15"), ("notes", " senyum ")])).unwrap();
+        let find = |id: &str| studio.book().presets.into_iter().find(|p| p.id == id).unwrap();
+        let (old, new) = (find(&form), find(&other));
+        assert_eq!((old.duration, new.duration, new.fields["notes"].as_str(), new.fields["motion"].as_str()), (10, 15, "senyum", "lifestyle"));
+        assert!(old.fields.contains_key("poseId") && !new.fields.contains_key("poseId") && !new.fields.contains_key("poseMode"));
+        assert_eq!(std::fs::read(studio.dir.join("setelan").join(&other).join("face.png")).unwrap(), [1]);
+        for bad in [("poseId", ""), ("light", " "), ("duration", "9"), ("ratio", "1:1")] {
+            assert!(studio.adjust(&form, change(&[bad])).is_err(), "{bad:?}");
+        }
+
+        // Perubahannya hanya untuk produk ini; pilihan awal berikutnya kembali ke formulir.
+        studio.enqueue(&["a".into()], Goal::Image, Some(other.clone()), None, None, None, None).unwrap();
+        studio.return_to(&form).unwrap();
+        studio.tidy();
+        assert_eq!((studio.get("a").preset, studio.book().preset, studio.book().presets.len()), (other, form, 2));
+        // Formulir yang berubah menggantikan salinan yang tidak dipakai lagi.
+        studio.change(|b| { b.preset.clear(); Ok(()) }).unwrap();
+        studio.keep_form("f3", duration, fields, photos(2)).unwrap();
+        assert!(!studio.book().presets.iter().any(|p| p.id == "f1"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn films_are_newest_first_without_missing_files() {
         let product = json!({ "videos": [
             { "path": "D:\\a.mp4", "stamp": "10-100", "missing": false },
@@ -1834,7 +1987,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let plan = |ids: &[&str]| plan(&studio, &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>(), Goal::Video, None).unwrap();
+        let plan = |ids: &[&str]| plan(&studio, &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>(), Goal::Video, None, None).unwrap();
         let good = plan(&["new", "paid", "done"]);
         assert_eq!((good["credits"].as_u64(), good["problems"].as_array().unwrap().len()), (Some(60), 0));
         let long = studio.enqueue(&["10".into(), "long".into()], Goal::Video, None, None, None, None, None).unwrap_err();
@@ -1893,14 +2046,14 @@ mod tests {
         let (dir, studio) = studio("gambar");
         studio.change(|b| { b.presets = vec![Preset { id: "x".into(), duration: 10, ..Default::default() }]; b.preset = "x".into(); Ok(()) }).unwrap();
         let ids = ["a".to_string()];
-        assert_eq!(plan(&studio, &ids, Goal::Image, None).unwrap()["credits"], 0);
+        assert_eq!(plan(&studio, &ids, Goal::Image, None, None).unwrap()["credits"], 0);
         studio.enqueue(&ids, Goal::Image, None, None, None, None, None).unwrap();
         assert!(studio.get("a").stage == Stage::Queued && studio.get("a").goal == Goal::Image);
         studio.item("a", |i| { (i.job, i.used, i.seconds) = ("j".into(), "x".into(), 12); i.accept(); }).unwrap();
         let a = studio.get("a");
         assert!(a.stage == Stage::Draft && a.goal == Goal::Video && a.approved && a.job == "j");
         // Durasinya mengikuti gambar itu, dan membuat gambar lagi tidak memakai yang lama.
-        assert_eq!(plan(&studio, &ids, Goal::Video, None).unwrap()["credits"], 12 * flow::PRICE);
+        assert_eq!(plan(&studio, &ids, Goal::Video, None, None).unwrap()["credits"], 12 * flow::PRICE);
         assert!(a.toward(Goal::Image).job.is_empty() && !a.toward(Goal::Image).approved);
         assert_eq!(Item { stage: Stage::Failed, goal: Goal::Image, ..a.clone() }.toward(Goal::Image).job, "j", "yang gagal separuh jalan diteruskan");
         studio.item("a", |i| (i.stage, i.clicked) = (Stage::Failed, true)).unwrap();
@@ -1920,7 +2073,8 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert_eq!(plan(&studio, &["b2".into()], Goal::Video, Some("baru")).unwrap()["credits"], 15 * flow::PRICE);
+        assert_eq!(plan(&studio, &["b2".into()], Goal::Video, Some("baru"), None).unwrap()["credits"], 15 * flow::PRICE);
+        assert_eq!(plan(&studio, &["b2".into()], Goal::Video, Some("baru"), Some(8)).unwrap()["credits"], 8 * flow::PRICE);
         studio.enqueue(&["b2".into()], Goal::Image, Some("baru".into()), None, None, None, None).unwrap();
         studio.tidy();
         assert_eq!((studio.get("a1").preset.as_str(), studio.get("b2").preset.as_str(), studio.book().preset.as_str()), ("lama", "baru", "baru"));

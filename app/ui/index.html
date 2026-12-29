@@ -54,10 +54,11 @@
       <button id="tabPosts" role="tab" aria-selected="false" aria-controls="postsPane">Posting</button>
       <button id="tabScreen" class="phone" role="tab" aria-selected="false" aria-controls="screenPane">Layar HP</button>
     </div>
-    <button id="studioOutside" type="button" class="only" data-icon="browser" aria-label="Buka di browser" data-tip="Buka halaman Studio ini di browser biasa." hidden></button>
     <button id="brief" type="button" hidden></button>
+    <button id="studioOutside" type="button" class="only" data-icon="browser" aria-label="Buka di browser" data-tip="Buka halaman Studio ini di browser biasa." hidden></button>
     </div>
     <div id="studioBar" class="bar" hidden><p class="hint" id="studioNote" role="status"></p><button id="studioButton" class="main"></button></div>
+    <div id="styleBar" class="bar" hidden><p id="styleText" role="status"></p><button type="button" id="styleCancel" data-icon="x" aria-label="Batal" data-tip="Kembali ke Produksi. Yang sudah diubah di formulir tetap tersimpan di Studio.">Batal</button><button type="button" id="styleDone" class="main" data-icon="check" aria-label="Selesai" data-tip="Kembali ke Produksi dengan pengaturan di formulir ini."><span></span></button></div>
     <div id="studioPane" class="pane" role="tabpanel" aria-labelledby="tabStudio" hidden></div>
     <div id="contentPane" class="pane" role="tabpanel" aria-labelledby="tabContent">
       <div id="sourceBar" class="bar chrome">
@@ -211,7 +212,20 @@
 
 <dialog id="sureDialog"><form method="dialog">
   <h2></h2>
-  <div id="sureStyle"><p class="hint">Klik hasil Studio yang wajah, gaya, dan latarnya ingin diikuti. Produknya diganti otomatis.</p><div id="history" role="group" aria-label="Riwayat Studio"></div><p id="sureStyleNote" class="hint" aria-live="polite"></p></div>
+  <div id="sureStyle"><div id="sureFollow" class="bar"><strong>Mengikuti pengaturan Studio</strong><span class="grow"></span><button type="button" id="sureOther" data-icon="image" aria-label="Pilih yang lain" data-tip="Aktifkan lagi hasil lama dan Ubah sedikit.">Pilih yang lain</button></div>
+    <p class="hint">Pakai isi formulir di tab Studio, atau klik hasil lama yang ingin diikuti. Foto dan judul produknya diganti otomatis.</p><div id="history" role="group" aria-label="Riwayat Studio"></div><div id="sureUsed"><div id="surePhotos"></div><div><p id="sureStyleNote" aria-live="polite"></p>
+    <button type="button" id="sureStudio" data-icon="pencil-simple" aria-label="Ubah di Studio" data-tip="Buka formulir lengkap di tab Studio: wajah, referensi, tempat, dan semua isian. Setelah selesai, kembali ke sini.">Ubah di Studio</button></div></div>
+    <details id="sureTweak"><summary>Ubah sedikit</summary>
+      <p class="hint">Hanya untuk kali ini. Formulir Studio tidak berubah.</p>
+      <div class="pair">
+        <label>Gaya gerakan <select id="tweakMotion"></select></label>
+        <label>Gaya tersimpan <select id="tweakPose"></select></label>
+        <label>Latar tempat <select id="tweakPlace"></select><input id="tweakPlaceOwn" maxlength="180" aria-label="Latar tempat sendiri" placeholder="Tulis latar tempat"></label>
+        <label>Pencahayaan <select id="tweakLight"></select><input id="tweakLightOwn" maxlength="180" aria-label="Pencahayaan sendiri" placeholder="Tulis pencahayaan"></label>
+        <label>Durasi video <select id="tweakDuration"></select></label>
+      </div>
+      <label>Prompt tambahan <textarea id="tweakNotes" rows="2" maxlength="1200"></textarea></label>
+    </details></div>
   <label class="tickline" id="sureCheckLabel"><input id="sureCheck" type="checkbox"> <span>Periksa gambarnya dulu sebelum dibuat video</span></label>
   <p id="sureText"></p>
   <label id="sureFlowLabel">Buat videonya di akun Flow <select id="sureFlow"></select></label>

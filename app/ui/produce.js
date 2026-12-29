@@ -11,7 +11,7 @@ const STAGES = {
 const PRICE = 3;
 const fileName = (path) => path.split('\\').pop();
 
-export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, studio, copier, thumb, openFilm, closeOutside, videosChanged }) {
+export function createProduce({ showTab, el, icon, hint, notice, submit, menu, dragPick, studio, copier, thumb, openFilm, closeOutside, videosChanged }) {
   let products = [];
   let book = { presets: [], flows: [], items: {} };
   let now = {};
@@ -398,22 +398,157 @@ export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, 
   }
   // ---------- Gaya: ikut riwayat Studio ----------
   let style = ''; // yang dipilih di dialog
+  let action = 'makeDraw'; // tombol yang membuka dialognya
+  /** Pengguna sedang mengatur formulir di tab Studio untuk produk-produk ini. */
+  let setup = null;
+  /** Baru kembali dari Studio: dialognya mengikuti formulir, dengan pilihan lain seperti sebelum ditinggal. */
+  let back = null;
   let picking = Promise.resolve();
   const styleNow = () => book.presets.find((p) => p.id === style);
+  /** Yang diganti lewat **Ubah sedikit**, dan belum disimpan ke setelan mana pun. */
+  let tweaks = {};
+  let poses = [];
+  const FORM = 'formulir';
+  const OWN = 'Tulis sendiri';
+  // Pilihannya sama dengan formulir di studio/public.
+  const MOTIONS = { combined: 'Kombinasi', auto: 'Otomatis sesuai produk', reference: 'Ikuti referensi', lifestyle: 'Lifestyle', showcase: 'Product showcase', clone: 'Clone Pose' };
+  const SHOTS = { reference: 'Tampilan ikut referensi', navel: 'Sampai pusar', waist: 'Sampai pinggang', thigh: 'Sampai tengah paha', knee: 'Sampai lutut', full: 'Seluruh badan' };
+  const PLACES = ['Ikuti referensi', 'Studio', 'Kamar tidur', 'Ruang tamu', 'Kafe', 'Outdoor'];
+  const LIGHTS = ['Ikuti referensi', 'Natural daylight', 'Soft white', 'Warm white', 'Golden hour', 'RGB ungu', 'RGB biru', 'RGB pink'];
+  /** Isi satu setelan dalam sebaris, supaya yang salah ketahuan sebelum dijalankan. */
+  function summary(preset) {
+    const f = { ...preset.fields, ...tweaks };
+    const follow = (value, what) => (value === 'Ikuti referensi' ? `${what} ikut referensi` : value);
+    return [
+      f.motion === 'clone' ? `Clone Pose: ${poses.find((p) => p.id === f.poseId)?.title ?? 'gaya tersimpan'}` : MOTIONS[f.motion],
+      SHOTS[f.shot],
+      preset.images.includes('location') ? 'Latar dari foto tempat' : follow(f.place, 'Latar'),
+      follow(f.light, 'Cahaya'),
+      `${f.duration} detik`,
+      f.notes && `Prompt: ${f.notes.length > 80 ? `${f.notes.slice(0, 80)}…` : f.notes}`,
+    ].filter(Boolean).join(' · ');
+  }
+  /** Foto yang akan dipakai, supaya wajah yang baru diganti langsung terlihat. */
+  function showPhotos() {
+    const preset = styleNow();
+    $('surePhotos').replaceChildren(...[['face', 'wajah', 'Wajah'], ['ref', 'referensi', 'Referensi'], ['location', 'tempat', 'Tempat']]
+      .filter(([name]) => preset?.images.includes(name))
+      .map(([, kind, label]) => el('figure', {}, picture(kind, preset.id, label), el('figcaption', { textContent: label }))));
+  }
+  const drawSetup = (tab) => {
+    $('styleBar').hidden = !setup || tab !== 'studio';
+    if (!setup) return;
+    $('styleText').textContent = `Mengatur gaya untuk ${setup.ids.length} produk. Foto dan judul produk di formulir ini tidak ikut dipakai.`;
+    $('styleDone').lastElementChild.textContent = setup.action === 'makeRun' ? 'Selesai, lanjut Buat video' : 'Selesai, lanjut Buat gambar';
+  };
+  $('sureStudio').onclick = () => {
+    setup = { action, ids: [...picked], kind, check: $('sureCheck').checked, switch: $('sureSwitch').checked, flow: $('sureFlow').value, song: $('sureSong').value };
+    $('sureDialog').close();
+    showTab('studio');
+    studio.openForm();
+  };
+  $('styleCancel').onclick = () => {
+    setup = null;
+    showTab('make');
+  };
+  $('styleDone').onclick = async () => {
+    const from = setup;
+    setup = null;
+    if (kind !== from.kind) picked.clear();
+    kind = from.kind;
+    from.ids.forEach((id) => picked.add(id));
+    showTab('make');
+    draw(); // melepas centang produk yang sudah tidak bisa dikerjakan
+    if (!picked.size) return notice('Produknya sudah tidak bisa dikerjakan. Centang yang lain.', 'fail');
+    back = from;
+    try {
+      await $(from.action).onclick();
+    } finally {
+      back = null;
+    }
+  };
+  const follow = (on) => {
+    $('sureStyle').classList.toggle('follow', on);
+    $('history').inert = on;
+    if (on) $('history').scrollTop = 0;
+  };
+  $('sureOther').onclick = () => follow(false);
+  /** Isi **Ubah sedikit** dengan setelan yang dipilih. `changed` dipanggil setelah ada yang diganti. */
+  function fillTweaks(changed) {
+    tweaks = {};
+    const preset = styleNow();
+    $('sureTweak').hidden = !preset;
+    if (!preset) return;
+    const f = preset.fields;
+    const options = (id, list, value) => $(id).replaceChildren(...list.map(([v, text]) => el('option', { value: v, textContent: text, selected: v === value })));
+    options('tweakMotion', Object.entries(MOTIONS), f.motion);
+    const gone = f.poseId && !poses.some((p) => p.id === f.poseId);
+    options('tweakPose', [...(f.poseId && !gone ? [] : [['', gone ? 'Gayanya sudah dihapus' : 'Pilih gaya']]), ...poses.map((p) => [p.id, p.title])], f.poseId ?? '');
+    options('tweakDuration', [8, 10, 11, 12, 13, 14, 15].map((n) => [String(n), `${n} detik`]), f.duration);
+    for (const [id, list, value] of [['tweakPlace', PLACES, f.place ?? ''], ['tweakLight', LIGHTS, f.light ?? '']]) {
+      const own = !list.includes(value);
+      options(id, [...list, OWN].map((v) => [v, v]), own ? OWN : value);
+      $(`${id}Own`).value = own ? value : '';
+    }
+    $('tweakNotes').value = f.notes ?? '';
+    $('tweakPlace').parentElement.hidden = preset.images.includes('location');
+    const read = () => {
+      const written = (id) => ($(id).value === OWN ? $(`${id}Own`).value.trim() : $(id).value);
+      const motion = $('tweakMotion').value;
+      const next = { motion, place: written('tweakPlace'), light: written('tweakLight'), duration: $('tweakDuration').value, notes: $('tweakNotes').value.trim() };
+      if (motion === 'clone') next.poseId = $('tweakPose').value;
+      $('tweakPose').parentElement.hidden = motion !== 'clone';
+      for (const id of ['tweakPlace', 'tweakLight']) $(`${id}Own`).hidden = $(id).value !== OWN;
+      tweaks = Object.fromEntries(Object.entries(next).filter(([name, value]) => value !== (f[name] ?? '')));
+    };
+    read();
+    tweaks = {};
+    $('sureTweak').oninput = () => {
+      read();
+      changed();
+    };
+  }
   /** Tampilkan riwayat Studio di dialog yang sedang terbuka. `changed` dipanggil setelah pilihannya berganti. */
   async function showStyles(changed) {
     const box = $('sureDialog');
     const error = box.querySelector('form > .error');
     style = book.preset;
     picking = Promise.resolve();
+    tweaks = {};
+    setup = null;
+    const from = back;
+    back = null;
+    follow(!!from);
+    if (from && !$('sureCheckLabel').hidden) {
+      $('sureCheck').checked = from.check;
+      $('sureSwitch').checked = from.switch;
+      for (const [id, value] of [['sureFlow', from.flow], ['sureSong', from.song]]) if ([...$(id).options].some((o) => o.value === value)) $(id).value = value;
+      for (const id of ['sureCheck', 'sureFlow', 'sureSong']) $(id).onchange?.();
+    }
+    $('surePhotos').replaceChildren();
     $('sureStyle').hidden = false;
+    $('sureTweak').open = false;
+    $('sureTweak').hidden = true;
     $('history').replaceChildren(el('p', { className: 'hint', textContent: 'Memuat riwayat Studio…' }));
     $('sureStyleNote').textContent = '';
     const when = (time) => new Date(time).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     try {
-      const history = await invoke('produce_history');
+      const [history, saved] = await Promise.all([invoke('produce_history'), invoke('produce_poses').catch(() => [])]);
+      poses = saved;
       take(await invoke('produce_state'));
+      let form = ''; // salinan isi formulir Studio, setelah diambil
+      const live = { mine: () => form, node: el('span', { className: 'form' }), name: 'Pengaturan Studio', get: async () => {
+        const { id, state } = await invoke('produce_form', { id: await studio.settings() });
+        take(state);
+        form = id;
+        live.node.replaceChildren(picture('setelan', id, ''));
+        return id;
+      } };
+      // Terakhir memakai formulir Studio, jadi isinya yang sekarang yang diambil, bukan salinan lamanya.
+      const again = from || !style || styleNow()?.source === FORM;
+      if (again) style = '';
       const tiles = [
+        live,
         // Kiriman "Pakai di Panel", dan pilihan terakhir yang hasilnya sudah dihapus dari Studio.
         ...book.presets.filter((p) => !p.source || (p.id === style && !history.some((j) => j.id === p.source))).map((p) => ({ mine: () => p.id, node: picture('setelan', p.id, ''), name: p.name, get: async () => p.id })),
         ...history.map((job) => ({ mine: () => book.presets.find((p) => p.source === job.id)?.id, node: picture('riwayat', job.id, ''), name: when(job.time), get: async () => {
@@ -425,33 +560,48 @@ export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, 
       const mark = () => {
         const now = tiles.find((t) => style && t.mine() === style);
         tiles.forEach((t) => t.button.setAttribute('aria-pressed', t === now));
-        $('sureStyleNote').textContent = now ? `Mengikuti ${now.name}, video ${styleNow().duration} detik.` : 'Belum ada yang dipilih.';
+        showPhotos();
+        note(now);
+      };
+      const note = (now) => ($('sureStyleNote').textContent = now ? `${now.name}: ${summary(styleNow())}` : 'Belum ada yang dipilih.');
+      const tweaked = () => {
+        note(tiles.find((t) => t.mine() === style));
+        picking = picking.then(changed).then(() => void (error.textContent = '')).catch((e) => void (error.textContent = String(e)));
       };
       for (const t of tiles) {
         t.button = hint(el('button', { type: 'button', onclick: () => {
           error.textContent = '';
           // Berurutan, supaya klik terakhir yang menang.
           picking = picking.then(async () => {
-            style = await t.get();
-            mark();
+            if (t === live) $('sureStyleNote').textContent = 'Mengambil pengaturan Studio…';
+            try {
+              style = await t.get();
+              fillTweaks(tweaked);
+            } finally {
+              mark();
+            }
             await changed();
           }).catch((e) => void (error.textContent = String(e)));
-        } }, t.node), t.name, 'Pakai wajah, gaya, latar, dan pilihan dari hasil ini.');
+        } }, t.node), t.name, t === live ? 'Pakai wajah, gaya, latar, dan isian yang sekarang ada di tab Studio.' : 'Pakai wajah, gaya, latar, dan pilihan dari hasil ini.');
       }
       $('history').replaceChildren(...tiles.map((t) => t.button));
-      if (!tiles.length) $('history').append(el('p', { className: 'hint', textContent: 'Belum ada hasil 9:16 di Studio. Buat satu dulu di tab Studio.' }));
+      fillTweaks(tweaked);
       mark();
+      if (again) live.button.click();
       $('history').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
     } catch (e) {
       $('history').replaceChildren();
       error.textContent = String(e);
     }
   }
-  /** Gaya yang dipilih, setelah salinannya siap. */
+  /** Gaya yang dipilih, setelah salinannya siap. `base` menjadi pilihan awal berikutnya, tanpa yang diubah sedikit. */
   async function styleChosen() {
     await picking;
-    if (!styleNow()) throw 'Klik dulu hasil Studio yang ingin diikuti.';
-    return style;
+    if (!styleNow()) throw 'Pilih dulu Pengaturan Studio atau hasil yang ingin diikuti.';
+    if (!Object.keys(tweaks).length) return { style, base: style };
+    const { id, state } = await invoke('produce_adjust', { id: style, changes: tweaks });
+    take(state);
+    return { style: id, base: style };
   }
   const flowOptions = (value) => book.flows.map((f) => el('option', { value: f.id, textContent: withCredits(f), selected: f.id === value }));
   const cost = (id) => (item(id).seconds || (presetOf(id)?.duration ?? 0)) * PRICE;
@@ -471,6 +621,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, 
   };
 
   $('makeRun').onclick = async () => {
+    action = 'makeRun';
     try {
       const open = chosen().filter((p) => !bound(p.id) && p.images.length);
       const several = open.filter((p) => !imageOf(p));
@@ -481,7 +632,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, 
       const ids = list.map((p) => p.id);
       const again = list.filter((p) => p.videos.length).length;
       const bare = list.filter((p) => !p.images.length && !bound(p.id)).length;
-      const planned = (style) => invoke('produce_plan', { ids, goal: 'video', style });
+      const planned = (style, seconds = null) => invoke('produce_plan', { ids, goal: 'video', style, seconds });
       const plan = await planned(bare && book.preset ? book.preset : null);
       // Belum ada gaya yang dipilih bukan masalah: dipilih di dialognya.
       if (plan.problems.length && !(bare && !book.preset)) return notice(plan.problems.join(' '), 'fail');
@@ -496,12 +647,12 @@ export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, 
       ].filter(Boolean).join(' ');
       const songs = await songChoices(ids.some((id) => item(id).music));
       confirm(`Buat video ${ids.length} produk?`, words(plan), 'Buat video', async (flow) => {
-        started(await invoke('produce_start', { ids, goal: 'video', style: bare ? await styleChosen() : null, flow, switch: (plan.credits || bare) && book.flows.length > 1 ? $('sureSwitch').checked : null, music: songPicked(), check: bare ? $('sureCheck').checked : null }));
+        started(await invoke('produce_start', { ids, goal: 'video', ...(bare ? await styleChosen() : { style: null }), flow, switch: (plan.credits || bare) && book.flows.length > 1 ? $('sureSwitch').checked : null, music: songPicked(), check: bare ? $('sureCheck').checked : null }));
       }, plan.credits || (bare ? PRICE : 0), songs);
       $('sureCheckLabel').hidden = !bare;
       $('sureCheck').onchange = () => ($('sureText').textContent = words(shown));
       if (bare) await showStyles(async () => {
-        const next = await planned(style);
+        const next = await planned(style, tweaks.duration ? Number(tweaks.duration) : null);
         if (next.problems.length) throw next.problems.join(' ');
         $('sureText').textContent = words((shown = next));
         confirmNeed(next.credits);
@@ -511,6 +662,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, 
     }
   };
   $('makeDraw').onclick = async () => {
+    action = 'makeDraw';
     const list = chosen();
     const ids = list.map((p) => p.id);
     try {
@@ -522,7 +674,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, 
         plan.review ? 'Hasilnya menunggu di Periksa gambar.' : 'Hasilnya langsung masuk ke Siap dibuat video.',
         again && `${again} di antaranya sudah punya gambar. Gambar lamanya tetap ada di Rupa Studio.`,
       ].filter(Boolean).join(' ');
-      confirm(`Buat gambar ${ids.length} produk?`, text, 'Buat gambar', async () => started(await invoke('produce_start', { ids, goal: 'image', style: await styleChosen() })));
+      confirm(`Buat gambar ${ids.length} produk?`, text, 'Buat gambar', async () => started(await invoke('produce_start', { ids, goal: 'image', ...await styleChosen() })));
       await showStyles(async () => {});
     } catch (error) {
       notice(String(error), 'fail');
@@ -838,7 +990,9 @@ export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, 
   });
 
   return {
-    show(on) {
+    show(tab) {
+      const on = tab === 'make';
+      drawSetup(tab);
       if (on && !open) load();
       open = on;
       shown = '';

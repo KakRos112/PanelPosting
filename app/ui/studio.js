@@ -7,6 +7,9 @@ export function createStudio({ icon, hint, notice, presetSent, makeVideos, posts
   let open = false; // tab Studio sedang dibuka
   let wanted = false; // tab yang memerlukan Studio sedang dibuka
   let frame = null;
+  let loaded = null; // selesai setelah halamannya termuat
+  let needed = false; // formulirnya diminta tab lain, jadi halamannya dimuat walaupun tabnya belum dibuka
+  const asked = new Map(); // permintaan isi formulir yang belum dijawab
   const listeners = [];
   const address = () => `http://127.0.0.1:${now.port}`;
   const night = matchMedia('(prefers-color-scheme: dark)');
@@ -34,14 +37,17 @@ export function createStudio({ icon, hint, notice, presetSent, makeVideos, posts
     if (state !== 'on') {
       frame?.remove();
       frame = null;
-    } else if (open && !frame) {
+    } else if ((open || needed) && !frame) {
       frame = document.createElement('iframe');
       frame.title = 'Rupa Studio';
       frame.allow = 'clipboard-read; clipboard-write; autoplay';
-      frame.onload = () => {
-        tell();
-        tellPosts(true);
-      };
+      loaded = new Promise((done) => {
+        frame.onload = () => {
+          tell();
+          tellPosts(true);
+          done();
+        };
+      });
       frame.src = `${address()}/?tema=${theme()}`;
       $('studioPane').append(frame);
     }
@@ -70,6 +76,7 @@ export function createStudio({ icon, hint, notice, presetSent, makeVideos, posts
     if (!frame || event.source !== frame.contentWindow || event.origin !== address() || event.data?.from !== 'studio') return;
     if (typeof event.data.open === 'string') guard(invoke('studio_link', { url: event.data.open }));
     if (event.data.preset) presetSent();
+    asked.get(event.data.settings)?.(event.data);
     if (Array.isArray(event.data.videos)) makeVideos(event.data.videos.map(String));
   });
   document.addEventListener('visibilitychange', tell);
@@ -81,7 +88,32 @@ export function createStudio({ icon, hint, notice, presetSent, makeVideos, posts
   }, 1500);
   guard(check());
 
+  /** Kirim isi formulir Studio saat ini ke mesinnya. Hasilnya nomor kiriman itu. */
+  async function settings() {
+    await check();
+    if (now.state !== 'on') throw 'Rupa Studio belum menyala.';
+    needed = true;
+    draw();
+    const key = crypto.randomUUID();
+    let late;
+    try {
+      const reply = await new Promise((done, fail) => {
+        late = setTimeout(() => fail('Halaman Studio tidak menjawab. Buka tab Studio, lalu coba lagi.'), 20000);
+        asked.set(key, done);
+        loaded.then(() => frame?.contentWindow?.postMessage({ giveSettings: key }, address()));
+      });
+      if (reply.error) throw reply.error;
+      return reply.id;
+    } finally {
+      clearTimeout(late);
+      asked.delete(key);
+    }
+  }
+
   return {
+    settings,
+    /** Tampilkan formulirnya, bukan Daftar produk atau halaman lain. Tab Studio harus sudah dibuka. */
+    openForm: () => loaded?.then(() => frame?.contentWindow?.postMessage({ openForm: true }, address())),
     state: () => now.state,
     check,
     changed: (run) => listeners.push(run),
