@@ -70,7 +70,7 @@ pub struct Task {
 pub struct Step {
     pub id: String,
     pub label: String,
-    /// Chrome dan HP: click, type, wait, key, delay, publish, halt, note. Chrome saja: open, upload, window.
+    /// Chrome dan HP: click, type, wait, key, delay, publish, halt, repeat, note. Chrome saja: open, upload, window.
     /// HP saja: send, share, app, scroll, if, endif.
     pub action: String,
     /// Chrome: xpath, css, text, contains. HP: text, contains, id, point.
@@ -81,6 +81,12 @@ pub struct Step {
     pub value: String,
     /// Grup langkah: ID pemisah yang menjadi kepalanya. Kepala grup berisi ID-nya sendiri. Hanya untuk tampilan.
     pub group: String,
+    /// Hanya untuk aksi repeat: ID langkah pertama yang diulang. Berapa kalinya ada di `value`, misalnya "8" atau "6-10".
+    pub start: String,
+    /// Hanya untuk aksi scroll: berapa kali digulir, seperti isi repeat. Kosong, 0, atau 1 berarti sekali.
+    pub times: String,
+    /// Hanya untuk aksi scroll yang diulang: jeda di antara dua guliran, ditulis seperti aksi delay. Boleh kosong.
+    pub rest: String,
     /// Detik
     pub timeout: f64,
     pub optional: bool,
@@ -217,12 +223,117 @@ pub fn sections(steps: &[Step]) -> Result<BTreeMap<usize, usize>, String> {
     }
 }
 
+/// Langkah `start` sampai tepat sebelum `end` diulang. `end` adalah langkah Ulangi-nya.
+struct Loop {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+fn loops(steps: &[Step]) -> Result<Vec<Loop>, String> {
+    let ends = sections(steps)?;
+    let mut list: Vec<Loop> = Vec::new();
+    for (end, step) in steps.iter().enumerate().filter(|(_, s)| s.action == "repeat" && !s.off) {
+        let wrong = |text: &str| Err(format!("Langkah {} (Ulangi): {text}", end + 1));
+        let Some(start) = steps[..end].iter().position(|s| !step.start.is_empty() && s.id == step.start) else {
+            return wrong("langkah awalnya belum dipilih, atau tidak lagi berada di atasnya.");
+        };
+        if let Err(error) = crate::template::rounds(&step.value) {
+            return wrong(&error);
+        }
+        if steps[start..end].iter().any(|s| s.action == "publish" && !s.off) {
+            return wrong("Publikasikan tidak boleh ikut diulang, supaya videonya tidak terposting dua kali.");
+        }
+        if list.last().is_some_and(|l| l.end >= start) {
+            return wrong("langkah yang diulang tidak boleh berisi Ulangi lain.");
+        }
+        let inside = |at: usize| (start..end).contains(&at);
+        if ends.iter().any(|(from, to)| inside(*from) != inside(*to) && !(*from < start && *to > end)) {
+            return wrong("\"Bila muncul\" dan \"Akhir bagian\" harus ikut diulang dua-duanya, atau tidak sama sekali.");
+        }
+        list.push(Loop { start, end, text: step.value.clone() });
+    }
+    Ok(list)
+}
+
+/// Pastikan semua langkah Ulangi, dan Gulir yang diulang, bisa dijalankan.
+pub fn check_loops(steps: &[Step]) -> Result<(), String> {
+    loops(steps)?;
+    for (index, step) in steps.iter().enumerate().filter(|(_, s)| s.action == "scroll" && !s.off) {
+        let rest = if step.rest.trim().is_empty() { Ok(0.0) } else { crate::template::seconds(&step.rest) };
+        crate::template::rounds(&step.times).and(rest.map(|_| 0)).map_err(|e| format!("Langkah {} (Gulir): {e}", index + 1))?;
+    }
+    Ok(())
+}
+
+/// Putaran yang sedang berjalan.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Round {
+    pub start: usize,
+    /// Langkah Ulangi-nya
+    pub end: usize,
+    pub now: u32,
+    pub total: u32,
+}
+
+/// Urutan langkah yang dijalankan, termasuk yang diulang.
+pub struct Course {
+    next: usize,
+    end: usize,
+    loops: Vec<Loop>,
+    pub round: Option<Round>,
+}
+
+impl Course {
+    /// Mulai dari langkah `from`. Mulai di tengah rentang yang diulang dihitung sebagai putaran pertamanya.
+    pub fn new(steps: &[Step], from: usize, only: bool) -> Result<Self, String> {
+        let loops = if only { Vec::new() } else { loops(steps)? };
+        Ok(Course { next: from, end: if only { steps.len().min(from + 1) } else { steps.len() }, loops, round: None })
+    }
+
+    /// Lanjut ke langkah `to`, melewati yang di antaranya.
+    pub fn skip(&mut self, to: usize) {
+        self.next = self.next.max(to);
+    }
+
+    pub fn step(&mut self) -> Result<Option<usize>, String> {
+        loop {
+            match &mut self.round {
+                Some(round) if self.next >= round.end => {
+                    if round.now < round.total {
+                        round.now += 1;
+                        self.next = round.start;
+                    } else {
+                        self.round = None;
+                    }
+                    continue;
+                }
+                Some(_) => {}
+                None => {
+                    if let Some(found) = self.loops.iter().find(|l| (l.start..l.end).contains(&self.next)) {
+                        self.round = Some(Round { start: found.start, end: found.end, now: 1, total: crate::template::rounds(&found.text)? });
+                    }
+                }
+            }
+            if self.next >= self.end {
+                return Ok(None);
+            }
+            self.next += 1;
+            return Ok(Some(self.next - 1));
+        }
+    }
+}
+
 /// Beri ID baru ke semua langkah salinan, dan arahkan grupnya ke kepala yang baru.
 pub fn renew(steps: &mut [Step]) {
     let old: Vec<String> = steps.iter().map(|s| s.id.clone()).collect();
     steps.iter_mut().for_each(|s| s.id = id());
     let new: BTreeMap<String, String> = old.into_iter().zip(steps.iter().map(|s| s.id.clone())).filter(|(old, _)| !old.is_empty()).collect();
-    steps.iter_mut().for_each(|s| s.group = new.get(&s.group).cloned().unwrap_or_default());
+    for step in steps {
+        for link in [&mut step.group, &mut step.start] {
+            *link = new.get(link).cloned().unwrap_or_default();
+        }
+    }
 }
 
 /// Isi langkah "Jendela Chrome" yang menampilkan jendelanya. Selain ini berarti menyembunyikan.
@@ -422,6 +533,70 @@ mod tests {
         for bad in [&["if"][..], &["endif"], &["if", "if", "endif"], &["if", "endif", "endif"]] {
             assert!(sections(&steps(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn repeat_runs_the_steps_above_it_in_rounds() {
+        let step = |id: &str, action: &str| Step { id: id.into(), action: action.into(), ..Default::default() };
+        let again = |start: &str, times: &str| Step { start: start.into(), value: times.into(), ..step("r", "repeat") };
+        let order = |steps: &[Step], from: usize, only: bool| {
+            let mut course = Course::new(steps, from, only).unwrap();
+            let mut out = Vec::new();
+            while let Some(index) = course.step().unwrap() {
+                out.push((index, course.round.map_or(0, |r| r.now)));
+            }
+            out
+        };
+        let mut steps = vec![step("a", "click"), step("b", "delay"), step("c", "scroll"), again("b", "3"), step("d", "home")];
+        assert_eq!(order(&steps, 0, false), [(0, 0), (1, 1), (2, 1), (1, 2), (2, 2), (1, 3), (2, 3), (3, 0), (4, 0)]);
+        assert_eq!(order(&steps, 2, false), [(2, 1), (1, 2), (2, 2), (1, 3), (2, 3), (3, 0), (4, 0)], "mulai di tengah");
+        assert_eq!(order(&steps, 3, false), [(3, 0), (4, 0)], "mulai dari Ulangi-nya");
+        assert_eq!(order(&steps, 1, true), [(1, 0)], "satu langkah saja");
+        assert_eq!(order(&steps[..4], 1, false).len(), 7, "Ulangi di akhir tugas");
+        for once in ["", " ", "0", "1"] {
+            steps[3].value = once.into();
+            assert_eq!(order(&steps, 0, false).iter().map(|x| x.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4], "{once:?}");
+        }
+        // Grup tidak berpengaruh, walau rentangnya melewati batas grup.
+        steps[3].value = "2".into();
+        steps[1].group = "g".into();
+        assert_eq!(order(&steps, 0, false).len(), 7);
+        steps[3].off = true;
+        assert_eq!(order(&steps, 0, false).len(), 5, "Ulangi dimatikan");
+        // Dua Ulangi berurutan masing-masing punya rentang sendiri.
+        let two = [step("a", "delay"), again("a", "2"), step("b", "scroll"), again("b", "2")];
+        assert_eq!(order(&two, 0, false).iter().map(|x| x.0).collect::<Vec<_>>(), [0, 0, 1, 2, 2, 3]);
+
+        // "Bila muncul" di dalamnya dilewati sampai akhir bagiannya saja, lalu putaran berikutnya mencobanya lagi.
+        let skipping = |steps: &[Step], at: usize, to: usize| {
+            let mut course = Course::new(steps, 0, false).unwrap();
+            let mut seen = Vec::new();
+            while let Some(index) = course.step().unwrap() {
+                seen.push(index);
+                if index == at {
+                    course.skip(to);
+                }
+            }
+            seen
+        };
+        assert_eq!(skipping(&[step("i", "if"), step("x", "click"), step("e", "endif"), step("y", "scroll"), again("i", "2")], 0, 2), [0, 2, 3, 0, 2, 3, 4]);
+        assert_eq!(skipping(&[step("i", "if"), step("x", "click"), again("x", "4"), step("e", "endif"), step("y", "home")], 0, 3), [0, 3, 4]);
+
+        let error = |steps: &[Step]| check_loops(steps).unwrap_err();
+        let scroll = |times: &str, rest: &str| [Step { times: times.into(), rest: rest.into(), ..step("s", "scroll") }];
+        assert!(["", "0", "8", "6-10"].iter().all(|t| check_loops(&scroll(t, "")).is_ok() && check_loops(&scroll(t, "5-15")).is_ok()));
+        assert!(error(&scroll("x", "")).contains("Gulir") && error(&scroll("3", "x")).contains("Isi jeda"));
+        assert!(error(&[step("a", "delay"), again("a", "banyak")]).contains("tidak dikenal"));
+        assert!(error(&[step("a", "delay"), again("", "2")]).contains("belum dipilih"));
+        assert!(error(&[again("a", "2"), step("a", "delay")]).contains("belum dipilih"));
+        assert!(error(&[step("p", "publish"), step("a", "delay"), again("p", "2")]).contains("Publikasikan"));
+        assert!(error(&[step("a", "delay"), again("a", "2"), step("b", "delay"), again("a", "2")]).contains("Ulangi lain"));
+        assert!(error(&[step("i", "if"), step("a", "delay"), step("e", "endif"), again("a", "2")]).contains("dua-duanya"));
+
+        // Salinan menunjuk langkah awalnya sendiri.
+        let mut copy = vec![step("a", "delay"), again("a", "2"), again("hilang", "2")];
+        renew(&mut copy);
+        assert!(copy[1].start == copy[0].id && copy[0].id != "a" && copy[2].start.is_empty());
     }
 
     #[test]

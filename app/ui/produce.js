@@ -1,5 +1,5 @@
 /** Tab Produksi: pilih produk Rupa Studio, lalu panel membuat gambar, video Flow, dan lagunya satu per satu. */
-const { invoke } = window.__TAURI__.core;
+const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
@@ -11,7 +11,7 @@ const STAGES = {
 const PRICE = 3;
 const fileName = (path) => path.split('\\').pop();
 
-export function createProduce({ el, icon, hint, notice, submit, menu, videosChanged }) {
+export function createProduce({ el, icon, hint, notice, submit, menu, studio, copier, thumb, openFilm, closeOutside, videosChanged }) {
   let products = [];
   let book = { presets: [], flows: [], items: {} };
   let now = {};
@@ -66,9 +66,9 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
 
   // ---------- Daftar ----------
   const kinds = {
-    todo: (p) => !p.videos && item(p.id).stage === 'draft',
+    todo: (p) => !p.videos.length && item(p.id).stage === 'draft',
     active: (p) => [...ACTIVE, 'failed'].includes(item(p.id).stage),
-    done: (p) => item(p.id).stage === 'done' || (p.videos > 0 && item(p.id).stage === 'draft'),
+    done: (p) => item(p.id).stage === 'done' || (p.videos.length > 0 && item(p.id).stage === 'draft'),
     all: () => true,
   };
   let kind = 'todo';
@@ -77,6 +77,68 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
     return products.filter((p) => kinds[kind](p) && words.every((w) => `${p.code} ${p.title}`.toLowerCase().includes(w)));
   }
   const free = (p) => !ACTIVE.includes(item(p.id).stage);
+
+  // ---------- Foto, video, dan waktu ----------
+  const exact = (time) => new Date(time).toLocaleString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  function ago(time) {
+    const minutes = Math.floor((Date.now() - time) / 60000);
+    if (minutes < 1) return 'baru saja';
+    if (minutes < 60) return `${minutes} menit lalu`;
+    if (minutes < 1440) return `${Math.floor(minutes / 60)} jam lalu`;
+    if (minutes < 10080) return `${Math.floor(minutes / 1440)} hari lalu`;
+    return new Date(time).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  /** Kapan videonya jadi, atau kapan produknya masuk bila belum ada video. */
+  function age(p) {
+    const [film] = p.videos;
+    if (film?.time) return [`Video jadi ${ago(film.time)}`, exact(film.time)];
+    if (!p.created) return null;
+    if (p.about) return [`Ditambahkan sekitar ${new Date(p.created).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}`, 'Perkiraan. Waktu persisnya belum dicatat saat produk ini masuk.'];
+    return [`Ditambahkan ${ago(p.created)}`, exact(p.created)];
+  }
+
+  let photo = null; // produk dan nomor foto yang sedang dibuka
+  async function showPhoto(p, index) {
+    const mine = (photo = { p, index });
+    $('photoTitle').textContent = `${p.code} · ${p.title}`;
+    $('photoMove').hidden = p.photos < 2;
+    $('photoCount').textContent = `${index + 1} dari ${p.photos}`;
+    try {
+      const url = await invoke('produce_photo', { id: p.id, index });
+      if (photo !== mine) return;
+      $('photoLarge').src = url;
+      $('photoLarge').alt = `Foto ${p.code}`;
+      if (!$('photoDialog').open) $('photoDialog').showModal();
+    } catch (error) {
+      if (photo === mine) notice(String(error), 'fail');
+    }
+  }
+  const turn = (by) => photo && photo.p.photos > 1 && showPhoto(photo.p, (photo.index + by + photo.p.photos) % photo.p.photos);
+  $('photoBack').onclick = () => turn(-1);
+  $('photoNext').onclick = () => turn(1);
+  $('photoDialog').addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft') turn(-1);
+    if (event.key === 'ArrowRight') turn(1);
+  });
+  $('photoDialog').addEventListener('close', () => {
+    photo = null;
+    $('photoLarge').removeAttribute('src');
+  });
+  closeOutside($('photoDialog'));
+
+  /** Gambar kecil video terbaru. Bila videonya lebih dari satu, yang diputar dipilih dulu. */
+  function filmOf(p) {
+    if (!p.videos.length) return el('span');
+    const picture = el('img', { className: 'thumb', alt: '', draggable: false });
+    watch.observe(Object.assign(picture, { load: () => thumb(p.videos[0]).then((src) => (picture.src = src), () => {}) }));
+    const button = el('button', { type: 'button', className: 'film-open', onclick: (event) => {
+      if (p.videos.length < 2) return openFilm(p.videos[0].path, p.videos[0].time);
+      event.stopPropagation();
+      const at = button.getBoundingClientRect();
+      menu(at.left, at.bottom + 4, p.videos.map((v) => [fileName(v.path), () => openFilm(v.path, v.time), false, 'play', false, '', exact(v.time)]));
+    } }, picture, icon('play'));
+    return hint(button, `Putar video ${p.code}`, p.videos.length > 1 ? `${p.videos.length} video. Klik untuk memilih.` : fileName(p.videos[0].path));
+  }
 
   function act(name, iconName, info, run) {
     return hint(el('button', { type: 'button', className: 'only', onclick: run }, icon(iconName)), name, info);
@@ -88,12 +150,13 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
       else picked.delete(p.id);
       showBar();
     } });
-    const [label, color] = it.stage === 'draft' ? (p.videos ? [`Sudah ada ${p.videos} video`, 'green'] : ['Belum ada video', '']) : STAGES[it.stage];
+    const [label, color] = it.stage === 'draft' ? (p.videos.length ? [`Sudah ada ${p.videos.length} video`, 'green'] : ['Belum ada video', '']) : STAGES[it.stage];
     const live = now.running && now.item === p.id;
     const own = [it.preset && `setelan ${presetOf(p.id)?.name ?? ''}`, it.music && `lagu ${fileName(it.music)}`, book.flows.length > 1 && it.stage !== 'draft' && flowOf(p.id)?.name].filter(Boolean).join(', ');
     const note = it.error || (live ? now.text : it.stage === 'done' ? fileName(it.out) : own);
-    const isNew = arrived.has(p.id) && it.stage === 'draft' && !p.videos;
-    const text = el('p', { className: 'note' }, ...(isNew ? [el('span', { className: 'badge blue', textContent: 'Baru' }), ' · '] : []), el('span', { className: `badge ${color}`, textContent: label }), note ? ` · ${note}` : '');
+    const since = age(p);
+    const isNew = arrived.has(p.id) && it.stage === 'draft' && !p.videos.length;
+    const text = el('p', { className: 'note' }, ...(isNew ? [el('span', { className: 'badge blue', textContent: 'Baru' }), ' · '] : []), el('span', { className: `badge ${color}`, textContent: label }), ...(since ? [' · ', hint(el('span', { className: 'since', textContent: since[0] }), ...since)] : []), note ? ` · ${note}` : '');
     if (it.error) hint(text, label, it.error);
     const acts = el('div', { className: 'acts' });
     const send = (action) => () => ask('produce_act', { id: p.id, action });
@@ -107,9 +170,15 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
       acts.append(act('Keluarkan', 'x', 'Keluarkan dari antrean. Gambar dan video yang sudah dibuat tidak dihapus dari Rupa Studio atau Flow.', () =>
         it.clicked ? confirm(`Keluarkan ${p.code}?`, 'Videonya sudah dibuat di Flow dan kreditnya sudah terpakai. Setelah dikeluarkan, menjalankannya lagi berarti membuat video baru.', 'Keluarkan', () => invoke('produce_act', { id: p.id, action: 'remove' }).then(take)) : send('remove')()));
     }
-    return el('li', { className: live ? 'running' : '' }, tick, picture('produk', p.id, ''), el('div', {}, hint(el('p', {}, el('strong', { textContent: p.code }), ` ${p.title}`), p.code, p.title), text), acts);
+    const large = hint(el('button', { type: 'button', className: 'photo-open', onclick: () => showPhoto(p, 0) }, picture('produk', p.id, '')), `Perbesar foto ${p.code}`, p.photos > 1 ? `${p.photos} foto produk.` : 'Lihat foto produknya.');
+    const copy = hint(el('button', { type: 'button', className: 'copy-title' }), `Salin judul ${p.code}`, 'Salin judul produk ini.');
+    copier(copy, () => p.title);
+    const title = el('div', { className: 'title' }, hint(el('p', {}, el('strong', { textContent: p.code }), ` ${p.title}`), p.code, p.title), copy);
+    return el('li', { className: live ? 'running' : '' }, tick, large, ...(withFilms() ? [filmOf(p)] : []), el('div', {}, title, text), acts);
   }
 
+  /** Saringan ini berisi produk yang sudah ada videonya, jadi kolom videonya ditampilkan. */
+  const withFilms = () => ['done', 'all'].includes(kind);
   let shown = '';
   function draw() {
     if (!open) return;
@@ -125,20 +194,21 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
     $('makeAccount').querySelector('b').textContent = account ? credits(account) : '';
     if (account) hint($('makeAccount'), `Akun Flow: ${withCredits(account)}`, `${checkedAt(account)} Klik untuk cek kredit, pilih akun bawaan, tambah akun, atau login.`);
     $('makeNote').textContent = preset
-      ? `Setelan ${preset.name}, ${preset.duration} detik · Lagu ${book.music ? fileName(book.music) : book.songs ? 'bergiliran' : 'belum dipilih'} · Disimpan ke ${book.target || today}`
+      ? `Setelan ${preset.name}, ${preset.duration} detik · Lagu ${book.rotation?.length > 1 ? `${book.rotation.length} pilihan bergantian` : book.rotation?.length ? fileName(book.rotation[0]) : book.songs ? 'bergantian dari folder' : 'belum dipilih'} · Disimpan ke ${book.target || today}`
       : 'Klik Setelan untuk memilih wajah, gaya, latar, dan folder lagu.';
     const rows = list();
     // Digambar ulang hanya bila isinya berubah, supaya klik dan tooltip tidak terputus tiap persen kemajuan.
     const live = $('makes').querySelector('li.running .note');
-    const key = JSON.stringify([rows, rows.map((p) => item(p.id)), kind, now.running && now.item, book.preset, book.presets.length, book.flow, book.flows]);
+    const key = JSON.stringify([rows, rows.map((p) => [item(p.id), age(p)?.[0]]), kind, now.running && now.item, book.preset, book.presets.length, book.flow, book.flows]);
     if (key === shown) {
       if (live && !item(now.item).error) live.lastChild.textContent = ` · ${now.text}`;
       return showBar();
     }
     shown = key;
     const top = $('makes').scrollTop;
+    $('makes').classList.toggle('films', withFilms());
     $('makes').replaceChildren(...rows.map(row));
-    if (!rows.length) $('makes').append(el('li', { className: 'empty', textContent: products.length ? 'Tidak ada produk di saringan ini.' : studio === 'off' ? 'Nyalakan Rupa Studio untuk melihat produknya.' : 'Belum ada produk. Tambahkan dulu dari Shopee ke Rupa Studio.' }));
+    if (!rows.length) $('makes').append(el('li', { className: 'empty', textContent: products.length ? 'Tidak ada produk di saringan ini.' : studio.state() !== 'on' ? 'Rupa Studio belum menyala.' : 'Belum ada produk. Tambahkan dulu dari Shopee ke Rupa Studio.' }));
     $('makes').scrollTop = top;
     showBar();
   }
@@ -196,7 +266,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
     try {
       const plan = await invoke('produce_plan', { ids });
       if (plan.problems.length) return notice(plan.problems.join(' '), 'fail');
-      const again = products.filter((p) => picked.has(p.id) && p.videos).length;
+      const again = products.filter((p) => picked.has(p.id) && p.videos.length).length;
       const text = [
         `Paling banyak ${plan.credits} kredit Flow.`,
         plan.review ? 'Gambarnya dibuat dulu dan menunggu persetujuanmu. Kredit baru terpakai setelah disetujui.' : 'Kredit terpakai tanpa menunggu persetujuan gambar.',
@@ -245,7 +315,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
     const box = $('tuneDialog');
     box.querySelector('h2').textContent = `Atur ${p.code}`;
     $('tunePreset').replaceChildren(el('option', { value: '', textContent: 'Setelan bawaan' }), ...book.presets.map((s) => el('option', { value: s.id, textContent: `${s.name}, ${s.duration} detik`, selected: s.id === it.preset })));
-    $('tuneMusic').replaceChildren(...songOptions(songs, 'Lagu bawaan', it.music));
+    $('tuneMusic').replaceChildren(...songOptions(songs, 'Bergantian, sesuai Setelan', it.music));
     $('tuneFlow').replaceChildren(...flowOptions(flowOf(p.id)?.id));
     $('tuneFlow').disabled = bound(p.id);
     submit(box, async () => {
@@ -257,11 +327,66 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
   }
 
   let folder = '';
-  async function fillSongs(value) {
+  /** Lagu yang dicentang di dialog, belum tentu tersimpan. */
+  let ticked = new Set();
+  const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+  const player = new Audio();
+  let stopSong = () => {};
+  function songNote() {
+    $('songsNote').textContent = ticked.size > 1 ? `${ticked.size} lagu dipakai bergantian. Lagu lain di folder ini tidak dipakai.`
+      : ticked.size ? 'Hanya lagu ini yang dipakai. Centang lagi yang lain supaya bergantian.'
+      : 'Belum ada yang dicentang, jadi semua lagu di folder dipakai bergantian, termasuk yang ditambahkan nanti.';
+  }
+  function songRow(path, name, seconds) {
+    const tick = el('input', { type: 'checkbox', checked: ticked.has(path), onchange: () => {
+      if (tick.checked) ticked.add(path);
+      else ticked.delete(path);
+      songNote();
+    } });
+    const time = el('time', { textContent: seconds ? clock(seconds) : seconds === 0 ? 'tidak terbaca' : 'file hilang' });
+    const line = el('div', { className: 'song' }, el('label', {}, tick, el('span', { textContent: name, title: name })), time);
+    if (!seconds) return line;
+    const button = act(`Putar ${name}`, 'play', 'Dengarkan lagunya.', () => {
+      const mine = line.classList.contains('on');
+      stopSong();
+      if (mine) return;
+      const show = (on) => {
+        line.classList.toggle('on', on);
+        button.replaceChildren(icon(on ? 'stop' : 'play'));
+        hint(button, `${on ? 'Hentikan' : 'Putar'} ${name}`, on ? 'Hentikan lagunya.' : 'Dengarkan lagunya.');
+        time.textContent = clock(seconds);
+      };
+      stopSong = () => {
+        stopSong = () => {};
+        player.ontimeupdate = player.onended = player.onerror = null;
+        player.pause();
+        show(false);
+      };
+      show(true);
+      player.ontimeupdate = () => (time.textContent = `${clock(player.currentTime)} / ${clock(seconds)}`);
+      player.onended = () => stopSong();
+      player.onerror = () => {
+        stopSong();
+        time.textContent = 'tidak bisa diputar';
+      };
+      player.src = convertFileSrc(path);
+      // Penolakan karena lagunya dihentikan sebelum sempat mulai bukan galat; galat file ditangani onerror.
+      player.play().catch(() => {});
+    });
+    line.append(button);
+    return line;
+  }
+  $('setupDialog').addEventListener('close', () => stopSong());
+  async function fillSongs(chosen) {
+    stopSong();
     const { songs, folders, today: day } = await invoke('produce_choices', { songs: folder });
     today = day;
     $('makeSongs').textContent = folder ? `${folder} · ${songs.length} MP3` : 'Belum dipilih';
-    $('makeMusic').replaceChildren(...songOptions(songs, 'Bergiliran, yang paling jarang dipakai dulu', value));
+    ticked = new Set(chosen);
+    const gone = chosen.filter((path) => !songs.some((s) => s.path === path));
+    $('songList').replaceChildren(...songs.map((s) => songRow(s.path, s.name, s.seconds)), ...gone.map((path) => songRow(path, fileName(path), null)));
+    if (songs.length || gone.length) songNote();
+    else $('songsNote').textContent = folder ? 'Tidak ada MP3 di folder ini.' : 'Pilih folder berisi MP3 dulu.';
     return folders;
   }
   function drawPresets(chosen) {
@@ -281,7 +406,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
     try {
       folder = book.songs;
       drawPresets(book.preset);
-      const folders = await fillSongs(book.music);
+      const folders = await fillSongs(book.rotation);
       const names = [...new Set([...folders, book.target].filter(Boolean))].filter((n) => n !== today);
       $('makeTarget').replaceChildren(el('option', { value: '', textContent: `Sesuai tanggal (hari ini ${today})` }), ...names.map((n) => el('option', { value: n, textContent: n, selected: n === book.target })));
       $('makeReview').checked = book.review;
@@ -290,7 +415,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
       $('makeSwitch').parentElement.hidden = book.flows.length < 2;
       submit($('setupDialog'), async () => {
         const preset = $('presets').querySelector('input:checked')?.value ?? '';
-        take(await invoke('produce_options', { options: { preset, songs: folder, music: $('makeMusic').value, target: $('makeTarget').value, review: $('makeReview').checked, hidden: $('makeHidden').checked, switch: $('makeSwitch').checked } }));
+        take(await invoke('produce_options', { options: { preset, songs: folder, rotation: [...ticked], target: $('makeTarget').value, review: $('makeReview').checked, hidden: $('makeHidden').checked, switch: $('makeSwitch').checked } }));
       });
     } catch (error) {
       notice(String(error), 'fail');
@@ -300,7 +425,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
     const chosen = await invoke('pick_folder');
     if (!chosen) return;
     folder = chosen;
-    await fillSongs('');
+    await fillSongs([]);
   };
 
   // Setelan baru disalin dari hasil di Rupa Studio, jadi semua pilihannya sama persis dengan yang pernah dipakai.
@@ -385,51 +510,19 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
   };
 
   // ---------- Rupa Studio ----------
-  let studio = ''; // on, off, atau start
-  const STUDIO = {
-    off: ['play', 'Nyalakan Studio', 'Nyalakan Rupa Studio di dekat jam, tanpa membuka browser.', 'Rupa Studio mati. Nyalakan dulu supaya gambar dan prompt bisa dibuat.'],
-    start: ['hourglass-medium', 'Menyalakan…', 'Biasanya selesai dalam beberapa detik.', 'Rupa Studio sedang dinyalakan.'],
-    on: ['browser', 'Buka Studio', 'Buka halaman Rupa Studio di browser. Setelah selesai, tutup lagi tabnya supaya hemat RAM.', 'Rupa Studio menyala. Biar hemat RAM, tutup tab browsernya dan biarkan ikonnya di tray Windows. Gambar tetap bisa dibuat.'],
-  };
-  function setStudio(state) {
-    if (state === studio) return;
-    const woke = state === 'on' && studio;
-    studio = state;
-    const [name, label, info, note] = STUDIO[state];
-    const button = $('studioButton');
-    button.replaceChildren(icon(name), label);
-    button.className = state === 'off' ? 'main' : '';
-    button.disabled = state === 'start';
-    hint(button, label, info);
-    $('studioNote').textContent = note;
+  studio.changed((state) => {
     shown = '';
-    if (woke && open) load();
+    if (state === 'on' && open) load();
     else draw();
-  }
-  const checkStudio = async () => {
-    const on = await invoke('studio_on');
-    if (studio !== 'start') setStudio(on ? 'on' : 'off');
-  };
+  });
   $('shopeeOpen').onclick = () => invoke('shopee_open').catch((error) => notice(String(error), 'fail'));
-  $('studioButton').onclick = async () => {
-    if (studio === 'on') return invoke('studio_open').catch((error) => notice(String(error), 'fail'));
-    setStudio('start');
-    try {
-      if (!(await invoke('studio_start', { folder: null }))) {
-        notice('Rupa Studio.exe tidak ditemukan. Pilih folder Rupa Studio.');
-        const folder = await invoke('pick_folder');
-        if (folder) await invoke('studio_start', { folder });
-      }
-    } catch (error) {
-      notice(String(error), 'fail');
-    }
-    setStudio((await invoke('studio_on')) ? 'on' : 'off');
-  };
   // Hanya mengetuk port-nya, jadi Codex yang sedang tidur tidak ikut terbangun.
   const watchStudio = async () => {
     if (!open || document.hidden) return;
-    await checkStudio();
-    if (studio === 'on') await refresh();
+    await studio.check();
+    if (studio.state() !== 'on') return;
+    await refresh();
+    await takeSent();
   };
   setInterval(() => watchStudio().catch(() => {}), 3000);
   // Kembali dari Chrome setelah mengirim produk: langsung terlihat.
@@ -462,6 +555,22 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
   $('makeFlow').onclick = () => ask('produce_flow', { id: null });
   $('makeLock').onclick = () => ask('produce_lock', { on: true });
 
+  /** Setelan yang dikirim lewat "Pakai di Panel" di Rupa Studio. Studio versi lama tidak punya jalur ini. */
+  let sentErrors = '';
+  async function takeSent() {
+    const sent = await invoke('produce_sent').catch(() => null);
+    if (!sent) return;
+    if (sent.added.length) {
+      take(sent.state);
+      if ($('setupDialog').open) drawPresets(book.preset);
+      const last = sent.added.at(-1);
+      notice(last.chosen ? `Setelan ${last.name} dari Rupa Studio masuk dan menjadi bawaan. Bisa diganti di Setelan.` : `Setelan ${last.name} dari Rupa Studio masuk. Bawaannya belum diganti karena antrean masih memakai yang lama; pilih di Setelan.`, 'ok');
+    }
+    // Dicoba lagi tiap beberapa detik, jadi galat yang sama hanya dikabarkan sekali.
+    const errors = sent.errors.join(' ');
+    if (errors && errors !== sentErrors) notice(errors, 'fail');
+    sentErrors = errors;
+  }
   /** Samakan daftarnya dengan Rupa Studio. Digambar ulang hanya bila isinya berubah. */
   async function refresh() {
     const list = await invoke('produce_products');
@@ -473,16 +582,17 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
     draw();
   }
   async function load() {
-    await checkStudio();
+    await studio.check();
     try {
       await refresh();
       $('makeError').textContent = '';
     } catch (error) {
       // Studio yang mati sudah dijelaskan di baris paling atas.
-      $('makeError').textContent = studio === 'on' ? String(error) : '';
+      $('makeError').textContent = studio.state() === 'on' ? String(error) : '';
     }
     today = (await invoke('produce_choices', { songs: '' })).today;
     take(await invoke('produce_state'));
+    if (studio.state() === 'on') await takeSent();
   }
   listen('produce', ({ payload }) => take(payload));
   // Peringatan di jendela Flow bisa ditutup kapan saja, di luar kabar kemajuan.
@@ -497,6 +607,19 @@ export function createProduce({ el, icon, hint, notice, submit, menu, videosChan
       if (on && !open) load();
       open = on;
       shown = '';
+    },
+    /** Centang produk yang dipilih di Daftar produk Studio, dan tampilkan semuanya. */
+    async pick(ids) {
+      await load();
+      const chosen = products.filter((p) => ids.includes(p.id));
+      const ready = chosen.filter(free);
+      picked.clear();
+      ready.forEach((p) => picked.add(p.id));
+      $('makeSearch').value = '';
+      kind = ['todo', 'done', 'active'].find((name) => chosen.every(kinds[name])) ?? 'all';
+      draw();
+      $('makes').querySelector('li:has(.tick:checked)')?.scrollIntoView({ block: 'nearest' });
+      if (ready.length < chosen.length) notice(`${chosen.length - ready.length} produk tidak dicentang karena sedang dikerjakan.`, 'fail');
     },
   };
 }

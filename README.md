@@ -3,14 +3,19 @@
 Aplikasi Windows untuk mengunggah Reels ke fanspage lewat Google Chrome yang terinstal, tanpa ekstensi.
 Tombol Publish hanya ditekan oleh langkah **Publikasikan**, dan hanya untuk posting dari antrean. **Jalankan** dan **Coba** selalu berhenti sebelumnya.
 
+## Memasang di PC lain
+
+Minta agen AI (Claude Code atau Codex) membaca [PASANG-UNTUK-AI.md](PASANG-UNTUK-AI.md) lalu membantu memasangnya. Isinya juga bisa diikuti sendiri.
+
 ## Memasang dari kode sumber
 
-Perlu Windows 10/11, Google Chrome, [Rust](https://rustup.rs), dan Node.js (hanya untuk mode dev).
+Perlu Windows 10/11, Google Chrome, [Rust](https://rustup.rs), dan [Node.js](https://nodejs.org) 24 atau lebih baru.
 
 1. Untuk TikTok dan Shopee, unduh `scrcpy-win64` 5.2 dari [rilis scrcpy](https://github.com/Genymobile/scrcpy/releases), lalu salin
    `adb.exe`, `AdbWinApi.dll`, dan `AdbWinUsbApi.dll` ke `tools/scrcpy`. Tidak perlu bila hanya memakai Facebook.
-2. Jalankan `Bangun.bat`. Hasilnya `Panel Posting.exe` di folder ini.
-3. Langkah siap pakai ada di `tugas/semua-tugas.json`: menu titik tiga di samping nama tugas, lalu **Impor tugas**.
+2. Untuk tab **Studio**, ikuti pemasangan di `studio/README.md` (Codex, FFmpeg, dan `npm install`).
+3. Jalankan `Bangun.bat`. Hasilnya `Panel Posting.exe` di folder ini.
+4. Langkah siap pakai ada di `tugas/semua-tugas.json`: menu titik tiga di samping nama tugas, lalu **Impor tugas**.
    Nama tombol bergantung pada bahasa dan versi aplikasinya, jadi mungkin perlu disesuaikan.
 
 ## Memakai
@@ -36,7 +41,8 @@ Perlu Windows 10/11, Google Chrome, [Rust](https://rustup.rs), dan Node.js (hany
 - Ikon mata di baris langkah menandai elemen sasarannya di Chrome selama 4 detik, tanpa mengkliknya.
 - Isian detik (Jeda dan Batas menunggu): panah atas/bawah mengubah 0.1 detik, dengan Shift 1 detik.
 - **Jeda** bisa acak: `3,5,9` memilih salah satu, `3-20` memilih angka di antaranya, dan `5,10-15` gabungan keduanya. Diundi ulang tiap kali langkahnya berjalan. Desimal memakai titik, misalnya `2.5`. Paling lama 600 detik.
-- **Grup**: pilih beberapa langkah dengan Ctrl+klik (atau Shift+klik untuk rentang), lalu klik kanan **Buat grup**. Klik nama grup untuk menutup atau membuka isinya, ikon pensil untuk mengganti nama dan warnanya. Menyeret grup membawa semua isinya, dan langkah yang diseret ke tengah grup ikut masuk. **Bubarkan grup** tidak menghapus langkahnya. Grup hanya soal tampilan: langkahnya tetap berjalan berurutan, juga saat grupnya ditutup.
+- **Grup**: pilih beberapa langkah dengan Ctrl+klik (atau Shift+klik untuk rentang), lalu klik kanan **Buat grup**. Klik nama grup untuk menutup atau membuka isinya, atau ikon panah di kanan atas daftar untuk semua grup sekaligus, ikon pensil untuk mengganti nama dan warnanya. Menyeret grup membawa semua isinya, dan langkah yang diseret ke tengah grup ikut masuk. **Bubarkan grup** tidak menghapus langkahnya. Grup hanya soal tampilan: langkahnya tetap berjalan berurutan, juga saat grupnya ditutup.
+- **Ulangi**: taruh aksi ini di bawah langkah yang mau diulang, pilih mulai dari langkah mana, lalu isi berapa kali, misalnya `8`, atau `6-10` untuk acak (paling banyak 100). Jeda acak yang ikut diulang diundi lagi di tiap putaran. Untuk scroll berkali-kali tidak perlu aksi ini: langkah **Gulir** punya isian Ulangi dan jedanya sendiri (`0` berarti tidak diulang). Tidak bergantung pada grup. Publikasikan tidak bisa ikut diulang.
 - **Pemisah** hanya penanda kelompok dan tidak dijalankan. Klik kanan untuk menambahkannya di bawah langkah mana pun. Warnanya dipilih di isiannya, atau lewat klik kanan **Warna pemisah**.
 
 ## Konten dari Excel
@@ -109,6 +115,12 @@ Di kanan tab, jumlah posting yang menunggu, terposting, gagal, perlu dicek, dan 
 Tiap tugas punya log sendiri; yang tampil mengikuti tugas yang sedang berjalan atau yang dipilih. Selama tugas berjalan, akun dan tugas lain tetap bisa dibuka untuk dilihat. **Log** mengganti daftar langkah dengan catatan tiap langkah: waktu, hasil, lama, dan untuk yang gagal juga sasaran, isi, halaman, dan
 gambar layar. Tersimpan di `data/log.jsonl` (1000 catatan terakhir); gambarnya di `data/gagal`.
 
+## Studio
+
+Tab **Studio** berisi Rupa Studio: gambar, prompt, caption, dan daftar produk Shopee. Mesinnya ada di folder `studio`, dinyalakan panel tanpa jendela, dan berhenti saat panel keluar lewat ikon di dekat jam. Bila mesinnya mati, bilah di atas tab menampilkan alasannya beserta tombol **Nyalakan Studio**. Ikon jendela di kanan tab membuka Studio di browser biasa.
+
+Foto yang dikunci di Studio tersimpan per browser, jadi perlu dikunci sekali lagi di tab ini. Cara memakainya ada di `studio/README.md`.
+
 ## Isi dari Rupa Studio
 
 Panel membaca `http://127.0.0.1:3211/api/shopee/products` tiap 30 detik dan saat jendelanya aktif, lalu mencocokkan lokasi video.
@@ -118,14 +130,14 @@ didahulukan sampai **Pakai lagi dari Rupa Studio** diklik. Selain lewat tab Prod
 ## Produksi video
 
 Tab **Produksi** membuat video dari produk Rupa Studio: gambar dan prompt di Studio, video di Google Flow, lalu suaranya diganti lagu MP3. Hasilnya, misalnya `P007.mp4`, masuk ke folder video dan terpasang ke produknya. Tidak ada yang diposting dari tab ini.
-Perlu Rupa Studio dan FFmpeg di PATH.
-
-Baris paling atas menunjukkan apakah Rupa Studio menyala. **Nyalakan Studio** menjalankannya di tray Windows tanpa membuka browser, dan setelah menyala tombolnya menjadi **Buka Studio**. Tab browsernya boleh ditutup supaya hemat RAM; selama ikonnya masih di tray, gambar tetap bisa dibuat.
+Perlu FFmpeg di PATH.
 
 Produk tetap dicari di browser biasa dan dikirim lewat ekstensi Shopee Analyzer; **Cari di Shopee** membuka Shopee di browser bawaan. Selama tab **Produksi** terbuka, produk yang baru dikirim muncul sendiri dengan tanda **Baru**.
 
-1. Klik **Setelan**, lalu **Ambil dari Studio**. Pilih satu hasil 9:16 yang wajah, gaya, latar, dan durasinya ingin dipakai lagi.
-2. Pilih folder MP3. Lagu dipakai bergiliran, mendahulukan yang durasinya pas. Lagu yang lebih pendek dari video ditolak sebelum kredit terpakai.
+Foto produk dan video hasilnya bisa diklik untuk dilihat besar, dan judulnya bisa disalin. Di samping statusnya ada kapan produk ditambahkan, atau kapan videonya jadi. Tanggal bertanda "sekitar" adalah perkiraan untuk produk yang masuk sebelum waktunya dicatat. Produk juga bisa dipilih di **Daftar produk** Studio, lalu klik **Buat video**.
+
+1. Klik **Setelan**, lalu **Ambil dari Studio**. Pilih satu hasil 9:16 yang wajah, gaya, latar, dan durasinya ingin dipakai lagi. Tanpa membuat gambar dulu: klik **Pakai di Panel** di tab **Studio**. Panel pindah ke tab **Produksi**, setelannya masuk sendiri dan menjadi bawaan, kecuali antrean masih menunggu setelan bawaan yang lama.
+2. Pilih folder MP3, lalu centang lagu yang dipakai. Lagu yang dicentang dipakai bergantian; yang lain di folder itu tidak dipakai. Bila tidak ada yang dicentang, semua lagu di folder dipakai bergantian, mendahulukan yang durasinya pas. Tombol putar memperdengarkan lagunya. Lagu yang lebih pendek dari video ditolak sebelum kredit terpakai.
 3. Centang produknya, klik **Jalankan**. Jumlah kredit Flow ditampilkan dulu.
 4. Periksa gambarnya (ikon mata), lalu **Setujui**. Kredit baru terpakai setelah ini. Pemeriksaan bisa dimatikan di **Setelan**.
 
@@ -198,6 +210,7 @@ Ikon matahari atau bulan di kanan atas. Sebelum pernah diklik, panel mengikuti t
 dikompilasi lalu panelnya terbuka lagi sendiri. Tutup jendela panel dev atau jendela hitamnya untuk berhenti.
 
 - Datanya di `data-dev`, disalin sekali dari `data` tanpa jadwal yang menunggu. Hapus folder itu untuk menyalin ulang.
+- Studio-nya memakai port 3212 dan data sendiri di `data-dev/studio`, jadi bisa berjalan bersama Studio panel asli. Ekstensi Shopee tetap mengirim ke panel asli. Folder videonya sama, jadi video yang dibuat di mode dev ikut masuk ke sana.
 - Profil Chrome-nya juga terpisah, jadi perlu login sendiri. Posting ke Facebook dimatikan di mode dev.
 - `Bangun.bat` menerapkan hasilnya ke `Panel Posting.exe`. Tutup panel aslinya dulu.
 
@@ -206,6 +219,7 @@ dikompilasi lalu panelnya terbuka lagi sendiri. Tutup jendela panel dev atau jen
 - Gambar kecil galeri dibuat sekali dari tiap video dan disimpan di cache WebView. Hanya video yang diputar yang dimuat.
 - `app/src/posting.rs` berisi aturan antrean dan status; penjadwalnya `schedule` di `main.rs`.
 - `app/src/share.rs` mengekspor dan mengimpor tugas.
+- `app/src/engine.rs` menyalakan dan mematikan server Studio; `ui/studio.js` memuat halamannya di dalam panel.
 - `app/src/view.rs` mengatur jendela panel, mode ringkas, dan tray.
 - `app/src/cover.rs` menggambar lapisan di atas Chrome dan kotak pemberitahuan.
 - `app/src/produce.rs` menjalankan antrean produksi, `app/src/flow.rs` mengendalikan Google Flow, dan `app/src/page/flow.js` membaca halamannya. `app/tests-page/flow.html` tiruannya untuk tes; `PANEL_FLOW` memakai halaman tiruan itu di build uji.

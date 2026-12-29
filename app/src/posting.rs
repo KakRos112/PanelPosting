@@ -100,6 +100,7 @@ pub fn check(task: &Task) -> Result<(), String> {
     if task.steps.iter().position(|s| s.id == steps[at].id && s.action == "publish").is_some_and(|i| ends.iter().any(|(a, b)| (*a..*b).contains(&i))) {
         return Err("Langkah Publikasikan tidak boleh berada di dalam bagian \"Bila muncul\".".into());
     }
+    crate::store::check_loops(&task.steps)?;
     let phone = !task.kind.is_empty();
     // Di HP, Berhenti yang punya sasaran hanya berhenti bila sasarannya muncul.
     if let Some(step) = steps[..at].iter().find(|s| s.action == "halt" && !(phone && !s.target.trim().is_empty())) {
@@ -372,6 +373,9 @@ mod tests {
         assert!(task(vec![Step { target: "".into(), ..step("type") }, step("publish")]).is_ok());
         assert!(task(vec![id("a", step("if")), id("b", step("publish")), id("c", step("endif"))]).unwrap_err().contains("di dalam"));
         assert!(task(vec![step("if"), step("publish")]).is_err());
+        let again = Step { start: "p".into(), value: "2".into(), ..step("repeat") };
+        assert!(task(vec![id("p", step("publish")), again.clone()]).unwrap_err().contains("terposting dua kali"));
+        assert!(task(vec![step("publish"), id("p", step("scroll")), again]).is_ok());
     }
 
     #[test]

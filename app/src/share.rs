@@ -11,8 +11,8 @@ use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileOpenDialog,
 
 const FORMAT: &str = "panel-posting-tugas";
 const VERSION: u32 = 1;
-const CHROME: &[&str] = &["open", "click", "type", "upload", "wait", "key", "delay", "publish", "halt", "note", "close", "window"];
-const PHONE: &[&str] = &["wake", "send", "share", "app", "product", "close", "home", "scroll", "if", "endif", "click", "type", "wait", "key", "delay", "publish", "halt", "note"];
+const CHROME: &[&str] = &["open", "click", "type", "upload", "wait", "key", "delay", "publish", "halt", "repeat", "note", "close", "window"];
+const PHONE: &[&str] = &["wake", "send", "share", "app", "product", "close", "home", "scroll", "if", "endif", "click", "type", "wait", "key", "delay", "publish", "halt", "repeat", "note"];
 
 #[derive(Serialize, Deserialize)]
 struct Bundle {

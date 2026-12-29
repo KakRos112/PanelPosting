@@ -4,11 +4,8 @@ use crate::store::Content;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::{Duration, Instant};
-use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+
+use std::time::Duration;
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default)]
@@ -29,48 +26,8 @@ pub fn port() -> u16 {
     std::env::var("PANEL_RUPA_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3211)
 }
 
-/// Aplikasi tray Rupa Studio di PC ini. Folder lain dipilih pengguna sekali bila tidak ada di sini.
-const FOLDER: &str = r"D:\Karakter Model\RupaStudio";
-const PROGRAM: &str = "Rupa Studio.exe";
-
 pub fn is_on() -> bool {
     std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port()).into(), Duration::from_millis(300)).is_ok()
-}
-
-/// Program Rupa Studio di `folder`, atau di tempat biasanya bila `folder` kosong.
-pub fn program(folder: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(if folder.is_empty() { FOLDER } else { folder }).join(PROGRAM);
-    path.is_file().then_some(path)
-}
-
-/// Ikonnya sudah ada di tray, walau servernya mungkin mati. Namanya sama dengan di `tray/RupaStudio.cs`.
-fn in_tray() -> bool {
-    let name = windows::core::HSTRING::from(format!(r"Local\RupaStudio-{}", port()));
-    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name).map(|handle| CloseHandle(handle)).is_ok() }
-}
-
-/// Nyalakan di tray tanpa membuka browser, lalu tunggu sampai menjawab.
-pub fn start(program: &Path) -> Result<(), String> {
-    if is_on() {
-        return Ok(());
-    }
-    // Membuka program kedua kali hanya membuka browser, jadi server yang mati dinyalakan lewat ikon yang sudah ada.
-    let option = if in_tray() { "--restart" } else { "--hidden" };
-    let mut command = std::process::Command::new(program);
-    command.arg(option).env("RUPA_PORT", port().to_string()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    // Setelan mode dev panel tidak boleh terbawa ke program yang dibuka dari Studio.
-    for name in ["PANEL_DATA", "WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "CARGO_TARGET_DIR"] {
-        command.env_remove(name);
-    }
-    command.spawn().map_err(|e| format!("Rupa Studio tidak bisa dinyalakan: {e}"))?;
-    let end = Instant::now() + Duration::from_secs(40);
-    while Instant::now() < end {
-        if is_on() && get(port(), "/api/shopee/products").is_ok() {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    Err("Rupa Studio belum menjawab. Klik kanan ikonnya di dekat jam, lalu pilih Lihat log.".into())
 }
 
 /// Kode status dan isi jawaban. Kode galat bukan `Err`, supaya pesan dari Studio bisa dibaca.
@@ -194,16 +151,5 @@ mod tests {
         let list = products(&[json!({"code":"P1","title":"T","caption":"c","affiliate":"l","videos":[{"path":"D:\\A\\B.mp4"},{"path":"D:\\A\\c.mp4"}]}), json!({"code":"P2","videos":[]})]);
         assert_eq!(list.len(), 2);
         assert_eq!(list[&key("d:/a/b.MP4")].code, "P1");
-    }
-
-    #[test]
-    fn the_studio_program_must_exist_in_the_chosen_folder() {
-        let dir = std::env::temp_dir().join(format!("panel-uji-studio-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let folder = dir.display().to_string();
-        assert_eq!(program(&folder), None);
-        std::fs::write(dir.join(PROGRAM), b"").unwrap();
-        assert_eq!(program(&folder), Some(dir.join(PROGRAM)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

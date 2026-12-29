@@ -64,7 +64,7 @@ pub struct Item {
     pub stage: Stage,
     /// Kosong berarti setelan bawaan
     pub preset: String,
-    /// Lokasi MP3; kosong berarti lagu bawaan
+    /// Lokasi MP3; kosong berarti bergantian sesuai setelan
     pub music: String,
     /// Akun Flow yang membuat videonya; kosong berarti akun bawaan. Setelah `clicked`, project-nya hanya ada di akun ini.
     pub flow: String,
@@ -90,8 +90,13 @@ pub struct Book {
     pub preset: String,
     /// Folder MP3
     pub songs: String,
-    /// Kosong berarti bergiliran dari folder MP3
-    pub music: String,
+    /// MP3 yang dipakai bergantian; kosong berarti semua yang ada di folder
+    pub rotation: Vec<String>,
+    /// Lagu terakhir yang dipasang dari giliran
+    last_song: String,
+    /// Satu lagu bawaan dari versi lama, dipindah ke `rotation` saat dibuka
+    #[serde(skip_serializing)]
+    music: String,
     /// Subfolder tujuan; kosong berarti tanggal hari ini
     pub target: String,
     pub review: bool,
@@ -99,8 +104,6 @@ pub struct Book {
     pub hidden: bool,
     /// Pindah ke akun Flow lain bila kreditnya kurang
     pub switch: bool,
-    /// Folder Rupa Studio; kosong berarti tempat biasanya
-    studio: String,
     pub flows: Vec<FlowAccount>,
     /// Akun Flow bawaan
     pub flow: String,
@@ -109,11 +112,26 @@ pub struct Book {
 
 impl Default for Book {
     fn default() -> Self {
-        Book { presets: Vec::new(), preset: String::new(), songs: String::new(), music: String::new(), target: String::new(), review: true, hidden: false, switch: false, studio: String::new(), flows: Vec::new(), flow: String::new(), items: BTreeMap::new() }
+        Book { presets: Vec::new(), preset: String::new(), songs: String::new(), rotation: Vec::new(), last_song: String::new(), music: String::new(), target: String::new(), review: true, hidden: false, switch: false, flows: Vec::new(), flow: String::new(), items: BTreeMap::new() }
     }
 }
 
 impl Book {
+    /// Setelan kiriman menjadi bawaan, kecuali masih ada produk di antrean yang menunggu bawaan lama. Hasilnya nama akhirnya dan apakah menjadi bawaan.
+    fn receive(&mut self, mut preset: Preset) -> (String, bool) {
+        let taken = |name: &str| self.presets.iter().any(|p| p.name.to_lowercase() == name.to_lowercase());
+        if taken(&preset.name) {
+            preset.name = (2..).map(|n| format!("{} {n}", preset.name)).find(|n| !taken(n)).unwrap_or_default();
+        }
+        let chosen = !self.items.values().any(|i| active(&i.stage) && i.preset.is_empty() && i.used.is_empty());
+        if chosen {
+            self.preset = preset.id.clone();
+        }
+        let name = preset.name.clone();
+        self.presets.push(preset);
+        (name, chosen)
+    }
+
     /// Selalu ada satu akun Flow, dan bawaannya selalu akun yang ada.
     fn settle_flows(&mut self) {
         if self.flows.is_empty() {
@@ -201,6 +219,10 @@ impl Studio {
         for item in book.items.values_mut().filter(|i| matches!(i.stage, Stage::Image | Stage::Flow | Stage::Music)) {
             item.stage = Stage::Queued;
         }
+        let old = std::mem::take(&mut book.music);
+        if book.rotation.is_empty() && !old.is_empty() {
+            book.rotation.push(old);
+        }
         book.settle_flows();
         Studio { dir, book: Mutex::new(book), now: Default::default(), stop: AtomicBool::new(false), cover: Default::default(), lengths: Default::default(), flow_busy: Default::default(), shown: AtomicBool::new(false) }
     }
@@ -280,10 +302,10 @@ impl Studio {
         list.into_iter().map(|p| { let time = self.length(&p).unwrap_or(0.0); (p, time) }).collect()
     }
 
-    /// Lagu untuk satu produk: pilihannya sendiri, lalu lagu bawaan, lalu bergiliran dari yang paling jarang dipakai.
+    /// Lagu untuk satu produk: pilihannya sendiri, atau giliran berikutnya dari lagu yang dicentang di setelan.
     fn song(&self, book: &Book, item: &Item, seconds: u32) -> Result<PathBuf> {
-        let chosen = [&item.music, &book.music].into_iter().find(|m| !m.is_empty());
-        if let Some(path) = chosen.map(PathBuf::from) {
+        if !item.music.is_empty() {
+            let path = PathBuf::from(&item.music);
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             if !path.is_file() {
                 return Err(format!("Lagu {name} tidak ditemukan."));
@@ -291,13 +313,40 @@ impl Studio {
             let time = self.length(&path)?;
             return if fits(time, seconds) { Ok(path) } else { Err(format!("Lagu {name} hanya {time:.1} detik, videonya {seconds} detik.")) };
         }
-        let used = |path: &Path| book.items.values().filter(|i| Path::new(&i.song) == path).count();
+        if !book.rotation.is_empty() {
+            let mut list: Vec<PathBuf> = book.rotation.iter().map(PathBuf::from).filter(|p| p.is_file()).collect();
+            if list.is_empty() {
+                return Err("Lagu yang dicentang di Setelan tidak ditemukan lagi.".into());
+            }
+            list.retain(|p| self.length(p).is_ok_and(|t| fits(t, seconds)));
+            return next_song(list, &book.last_song).ok_or_else(|| format!("Lagu yang dicentang di Setelan lebih pendek dari videonya ({seconds} detik)."));
+        }
         // Yang durasinya paling dekat dengan video didahulukan, supaya lagunya tidak terpotong.
         let fitting: Vec<_> = self.songs(&book.songs).into_iter().filter(|(_, t)| fits(*t, seconds)).collect();
         let exact: Vec<_> = fitting.iter().filter(|(_, t)| *t <= f64::from(seconds) + 1.0).cloned().collect();
         let list = if exact.is_empty() { fitting } else { exact };
-        list.into_iter().map(|(p, _)| p).min_by_key(|p| used(p)).ok_or_else(|| format!("Belum ada MP3 sepanjang {seconds} detik. Pilih folder lagunya di Setelan."))
+        next_song(list.into_iter().map(|(p, _)| p).collect(), &book.last_song).ok_or_else(|| format!("Belum ada MP3 sepanjang {seconds} detik. Pilih folder lagunya di Setelan."))
     }
+
+    /// Video sudah jadi dengan lagu ini. Lagu khusus satu produk tidak menggeser giliran.
+    fn finish(&self, id: &str, out: &Path, song: &Path) -> Result<()> {
+        self.change(|b| {
+            let item = b.items.entry(id.into()).or_default();
+            (item.stage, item.error) = (Stage::Done, String::new());
+            (item.out, item.song) = (out.display().to_string(), song.display().to_string());
+            if item.music.is_empty() {
+                b.last_song = song.display().to_string();
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Lagu sesudah `last` menurut urutan lokasinya, lalu kembali ke yang pertama.
+fn next_song(mut list: Vec<PathBuf>, last: &str) -> Option<PathBuf> {
+    list.sort();
+    let at = list.iter().position(|p| p.as_path() > Path::new(last)).unwrap_or(0);
+    list.into_iter().nth(at)
 }
 
 fn fits(time: f64, seconds: u32) -> bool {
@@ -486,12 +535,7 @@ fn make(handle: &AppHandle, id: &str) -> std::result::Result<(), Trouble> {
     let ready = dir.join("jadi.tmp");
     mix(&raw, &song, seconds, &ready, &studio.stop)?;
     let out = deliver(&app, port, &book, &code, &ready)?;
-    studio
-        .item(id, |i| {
-            (i.stage, i.error) = (Stage::Done, String::new());
-            (i.out, i.song) = (out.display().to_string(), song.display().to_string());
-        })
-        .map_err(pause)?;
+    studio.finish(id, &out, &song).map_err(pause)?;
     // Videonya sudah aman; caption yang gagal bisa dibuat belakangan di Rupa Studio.
     if product["caption"].as_str().unwrap_or("").trim().is_empty() {
         tell(handle, "Menulis caption");
@@ -766,12 +810,34 @@ pub fn produce_state(app: Shared) -> Value {
     app.studio.snapshot()
 }
 
+/// Video satu produk yang filenya masih ada beserta waktu filenya, terbaru lebih dulu.
+fn films(product: &Value) -> Vec<(String, u64)> {
+    let mut list: Vec<(String, u64)> = product["videos"].as_array().into_iter().flatten().filter(|v| v["missing"] != json!(true)).filter_map(|v| {
+        // Cap dari Studio: ukuran, tanda hubung, lalu waktu file.
+        let time = v["stamp"].as_str().and_then(|s| s.rsplit('-').next()?.parse().ok()).unwrap_or(0);
+        Some((v["path"].as_str()?.to_string(), time))
+    }).collect();
+    list.sort_by_key(|(_, time)| std::cmp::Reverse(*time));
+    list
+}
+
 #[tauri::command(async)]
-pub fn produce_products() -> Result<Vec<Value>> {
+pub fn produce_products(handle: AppHandle) -> Result<Vec<Value>> {
+    let scope = handle.asset_protocol_scope();
     let list = rupa::get(rupa::port(), "/api/shopee/products")?;
+    let films = |p: &Value| {
+        let list = films(p);
+        // Videonya sekaligus diizinkan untuk diputar di panel.
+        for (path, _) in &list {
+            if !scope.is_allowed(path) {
+                let _ = scope.allow_file(path);
+            }
+        }
+        list.into_iter().map(|(path, time)| json!({ "path": path, "time": time })).collect::<Vec<_>>()
+    };
     let keep = |p: &Value| {
         let filled = |k: &str| p[k].as_str().is_some_and(|t| !t.trim().is_empty());
-        json!({ "id": p["id"], "code": p["code"], "title": p["title"], "photos": p["count"], "link": filled("affiliate"), "caption": filled("caption"), "videos": p["videos"].as_array().map_or(0, |v| v.iter().filter(|v| v["missing"] != json!(true)).count()) })
+        json!({ "id": p["id"], "code": p["code"], "title": p["title"], "photos": p["count"], "link": filled("affiliate"), "caption": filled("caption"), "created": p["created"], "about": p["about"] == json!(1), "videos": films(p) })
     };
     Ok(list.as_array().ok_or("Data Rupa Studio tidak dikenali.")?.iter().map(keep).collect())
 }
@@ -784,6 +850,12 @@ fn data_url(bytes: &[u8]) -> String {
     use base64::Engine;
     let kind = if crate::is_png(bytes) { "png" } else if bytes.starts_with(b"RIFF") { "webp" } else { "jpeg" };
     format!("data:image/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// Foto produk ukuran penuh, untuk dilihat di atas panel.
+#[tauri::command(async)]
+pub fn produce_photo(id: String, index: u32) -> Result<String> {
+    rupa::bytes(rupa::port(), &format!("/api/shopee/{}/{index}", safe(&id)?)).map(|b| data_url(&b))
 }
 
 /// Gambar kecil. `kind`: produk, setelan, riwayat (hasil di Studio), atau hasil (gambar utuh yang akan diperiksa).
@@ -894,6 +966,56 @@ pub fn produce_add_preset(app: Shared, job: String, name: String) -> Result<Valu
     Ok(app.studio.snapshot())
 }
 
+/// Ambil setelan yang dikirim lewat tombol "Pakai di Panel" di Rupa Studio.
+#[tauri::command(async)]
+pub fn produce_sent(app: Shared) -> Result<Value> {
+    // Pemeriksaan berkala bisa tumpang tindih dengan pembukaan tab.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let port = rupa::port();
+    let sent = rupa::get(port, "/api/panel/presets")?;
+    let (mut added, mut errors) = (Vec::new(), Vec::new());
+    for item in sent.as_array().into_iter().flatten() {
+        match receive(&app.studio, port, item) {
+            Ok(Some(new)) => added.push(new),
+            Ok(None) => {}
+            Err(e) => errors.push(format!("Setelan {} dari Rupa Studio belum masuk: {e}", item["name"].as_str().unwrap_or(""))),
+        }
+    }
+    Ok(json!({ "added": added, "errors": errors, "state": app.studio.snapshot() }))
+}
+
+fn receive(studio: &Studio, port: u16, sent: &Value) -> Result<Option<Value>> {
+    let id = safe(sent["id"].as_str().unwrap_or(""))?;
+    let mut new = None;
+    // Yang sudah masuk tetapi belum sempat dikabarkan ke Studio tidak disalin lagi.
+    if !studio.book().presets.iter().any(|p| p.id == id) {
+        let (duration, fields, images) = recipe(sent)?;
+        let to = studio.dir.join("setelan").join(id);
+        std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        let copy = || -> Result<()> {
+            for name in &images {
+                let bytes = rupa::bytes(port, &format!("/api/panel/presets/{id}/{name}"))?;
+                std::fs::write(to.join(format!("{name}.png")), bytes).map_err(|e| e.to_string())?;
+            }
+            // Belum ada hasil gambarnya, jadi gayanya yang ditampilkan di daftar.
+            let shown = if images.iter().any(|n| n == "ref") { "ref.png" } else { "face.png" };
+            std::fs::copy(to.join(shown), to.join("contoh.png")).map(|_| ()).map_err(|e| e.to_string())
+        };
+        let name = sent["name"].as_str().unwrap_or("").trim();
+        let preset = Preset { id: id.into(), name: name.into(), duration, fields, images: images.clone() };
+        match copy().and_then(|_| studio.change(|b| Ok(b.receive(preset)))) {
+            Ok((name, chosen)) => new = Some(json!({ "name": name, "chosen": chosen })),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&to);
+                return Err(e);
+            }
+        }
+    }
+    let _ = rupa::post(port, &format!("/api/panel/presets/{id}/taken"), "application/json", b"{}");
+    Ok(new)
+}
+
 #[tauri::command(async)]
 pub fn produce_delete_preset(app: Shared, id: String) -> Result<Value> {
     app.studio.change(|b| {
@@ -922,7 +1044,7 @@ fn active(stage: &Stage) -> bool {
 pub struct Options {
     preset: String,
     songs: String,
-    music: String,
+    rotation: Vec<String>,
     target: String,
     review: bool,
     hidden: bool,
@@ -939,7 +1061,7 @@ pub fn produce_options(app: Shared, options: Options) -> Result<Value> {
     let hidden = options.hidden;
     let switched = app.studio.change(|b| {
         let switched = b.hidden != hidden;
-        (b.preset, b.songs, b.music, b.target, b.review, b.hidden, b.switch) = (options.preset, songs, options.music, target, options.review, hidden, options.switch);
+        (b.preset, b.songs, b.rotation, b.target, b.review, b.hidden, b.switch) = (options.preset, songs, options.rotation, target, options.review, hidden, options.switch);
         Ok(switched)
     })?;
     // Berlaku juga untuk video yang sedang dibuat.
@@ -950,10 +1072,17 @@ pub fn produce_options(app: Shared, options: Options) -> Result<Value> {
     Ok(app.studio.snapshot())
 }
 
-/// MP3 di folder lagu beserta durasinya, dan subfolder tujuan yang sudah ada.
+/// MP3 di folder lagu beserta durasinya, dan subfolder tujuan yang sudah ada. Lagunya sekaligus diizinkan untuk diputar di panel.
 #[tauri::command(async)]
-pub fn produce_choices(app: Shared, songs: String) -> Value {
-    let list: Vec<Value> = app.studio.songs(&songs).into_iter().map(|(p, time)| json!({ "path": p, "name": p.file_stem().unwrap_or_default().to_string_lossy(), "seconds": time })).collect();
+pub fn produce_choices(handle: AppHandle, app: Shared, songs: String) -> Value {
+    let found = app.studio.songs(&songs);
+    let scope = handle.asset_protocol_scope();
+    for (path, _) in &found {
+        if !scope.is_allowed(path) {
+            let _ = scope.allow_file(path);
+        }
+    }
+    let list: Vec<Value> = found.into_iter().map(|(p, time)| json!({ "path": p, "name": p.file_stem().unwrap_or_default().to_string_lossy(), "seconds": time })).collect();
     let mut folders: Vec<String> = std::fs::read_dir(app.data().folder).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     folders.sort();
     json!({ "songs": list, "folders": folders, "today": today() })
@@ -1118,35 +1247,28 @@ pub fn produce_act(handle: AppHandle, app: Shared, id: String, action: String) -
 }
 
 #[tauri::command(async)]
-pub fn studio_on() -> bool {
-    rupa::is_on()
+pub fn studio_state(app: Shared) -> Value {
+    let (state, error) = app.engine.state();
+    json!({ "state": state, "error": error, "port": rupa::port() })
 }
 
-/// Nyalakan Rupa Studio di tray. Hasilnya false bila programnya tidak ditemukan dan `folder` perlu dipilih.
 #[tauri::command(async)]
-pub fn studio_start(app: Shared, folder: Option<String>) -> Result<bool> {
-    let saved = app.studio.book().studio;
-    let program = match &folder {
-        Some(folder) => Some(rupa::program(folder).ok_or("Tidak ada Rupa Studio.exe di folder itu.")?),
-        None => rupa::program(&saved).or_else(|| rupa::program("")),
-    };
-    let Some(program) = program else { return Ok(false) };
-    if let Some(folder) = folder {
-        app.studio.change(|b| {
-            b.studio = folder;
-            Ok(())
-        })?;
-    }
-    rupa::start(&program).map(|_| true)
+pub fn studio_start(app: Shared) -> Result<()> {
+    app.engine.start()
 }
 
-/// Buka halaman Rupa Studio di browser bawaan.
+/// Buka tautan dari halaman Studio di browser bawaan.
 #[tauri::command(async)]
-pub fn studio_open() -> Result<()> {
-    if !rupa::is_on() {
-        return Err(rupa::OFF.into());
+pub fn studio_link(url: String) -> Result<()> {
+    if !is_link(&url, rupa::port()) {
+        return Err("Tautan ini tidak bisa dibuka.".into());
     }
-    crate::explore(Path::new(&format!("http://127.0.0.1:{}/", rupa::port())))
+    // explorer.exe salah membaca sebagian alamat yang memuat tanda tanya.
+    tool("rundll32", &["url.dll,FileProtocolHandler", &url]).spawn().map(|_| ()).map_err(|e| format!("Browser tidak bisa dibuka: {e}"))
+}
+
+fn is_link(url: &str, port: u16) -> bool {
+    (url.starts_with("https://") || url.starts_with(&format!("http://127.0.0.1:{port}/"))) && !url.contains(|c: char| c.is_whitespace() || c.is_control() || c == '"')
 }
 
 /// Buka Shopee di browser bawaan, tempat ekstensi Shopee Analyzer terpasang.
@@ -1310,6 +1432,40 @@ mod tests {
     }
 
     #[test]
+    fn a_sent_preset_never_changes_what_the_queue_waits_for() {
+        let sent = |id: &str| Preset { id: id.into(), name: "Balkon".into(), ..Default::default() };
+        let mut book = Book::default();
+        assert_eq!(book.receive(sent("a")), ("Balkon".into(), true));
+        assert_eq!(book.receive(sent("b")), ("Balkon 2".into(), true));
+        book.items.insert("x".into(), Item { stage: Stage::Queued, ..Default::default() });
+        assert_eq!(book.receive(sent("c")), ("Balkon 3".into(), false));
+        assert_eq!(book.preset, "b");
+        book.items.insert("x".into(), Item { stage: Stage::Queued, used: "b".into(), ..Default::default() });
+        assert!(book.receive(sent("d")).1, "gambarnya sudah jadi, jadi setelannya sudah tetap");
+    }
+
+    #[test]
+    fn films_are_newest_first_without_missing_files() {
+        let product = json!({ "videos": [
+            { "path": "D:\\a.mp4", "stamp": "10-100", "missing": false },
+            { "path": "D:\\hilang.mp4", "stamp": "", "missing": true },
+            { "path": "D:\\b.mp4", "stamp": "10-200", "missing": false },
+        ] });
+        assert_eq!(films(&product), [("D:\\b.mp4".to_string(), 200), ("D:\\a.mp4".to_string(), 100)]);
+        assert!(films(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn only_web_links_leave_the_studio_page() {
+        for good in ["https://s.shopee.co.id/a?b=1&c=2", "http://127.0.0.1:3212/media/a/result-0.png"] {
+            assert!(is_link(good, 3212), "{good}");
+        }
+        for bad in ["http://127.0.0.1:3211/", "http://contoh.com/", "file:///C:/Windows/notepad.exe", "C:\\a.exe", "https://a\" b", "javascript:alert(1)", ""] {
+            assert!(!is_link(bad, 3212), "{bad}");
+        }
+    }
+
+    #[test]
     fn names_never_overwrite_a_video() {
         let taken = ["p007.MP4".to_string(), "P007-2.mp4".into(), "P0071.mp4".into()];
         assert_eq!((free_name(&taken, "P007").as_str(), free_name(&taken, "P008").as_str()), ("P007-3.mp4", "P008.mp4"));
@@ -1357,6 +1513,57 @@ mod tests {
         let good = plan(&["new", "paid", "done"]);
         assert_eq!((good["videos"].as_u64(), good["credits"].as_u64(), good["problems"].as_array().unwrap().len()), (Some(3), Some(60), 0));
         assert!(plan(&["long"])["problems"][0].as_str().unwrap().contains("15 detik"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_ticked_songs_take_turns() {
+        let (dir, studio) = studio("giliran");
+        std::fs::create_dir_all(&dir).unwrap();
+        let add = |name: &str, seconds: f64| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"").unwrap();
+            studio.lengths.lock().unwrap().insert(format!("{}|{}", path.display(), crate::modified(&path)), seconds);
+            path.display().to_string()
+        };
+        let [a, b, c, short] = [("a.mp3", 60.0), ("b.mp3", 31.9), ("c.mp3", 10.0), ("d.mp3", 5.0)].map(|(n, t)| add(n, t));
+        let set = |list: &[&String]| {
+            let list = list.iter().map(|s| s.to_string()).collect();
+            studio.change(|k| { k.rotation = list; Ok(()) }).unwrap();
+        };
+        let run = |item: Item| {
+            let song = studio.song(&studio.book(), &item, 10)?;
+            studio.change(|k| { k.items.insert("x".into(), item); Ok(()) })?;
+            studio.finish("x", Path::new("x.mp4"), &song)?;
+            Ok::<_, String>(song.display().to_string())
+        };
+        let turn = || run(Item::default());
+        studio.change(|k| { k.songs = dir.display().to_string(); Ok(()) }).unwrap();
+        // c paling pas durasinya, tetapi tidak dicentang.
+        set(&[&b, &a]);
+        assert_eq!([turn(), turn(), turn()], [Ok(a.clone()), Ok(b.clone()), Ok(a.clone())]);
+        assert_eq!(run(Item { music: c.clone(), ..Default::default() }), Ok(c.clone()));
+        assert_eq!(turn(), Ok(b.clone()), "lagu khusus satu produk tidak menggeser giliran");
+        set(&[&a, &short]);
+        assert_eq!([turn(), turn()], [Ok(a.clone()), Ok(a.clone())], "yang terlalu pendek dilewati");
+        set(&[&short]);
+        assert!(turn().unwrap_err().contains("lebih pendek"));
+        set(&[&"Z:\\hilang.mp3".to_string()]);
+        assert!(turn().unwrap_err().contains("tidak ditemukan"));
+        set(&[]);
+        assert_eq!(turn(), Ok(c));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_single_song_of_older_versions_stays_chosen() {
+        let (dir, first) = studio("lagu-lama");
+        std::fs::create_dir_all(&first.dir).unwrap();
+        std::fs::write(first.dir.join("produksi.json"), r#"{"music":"D:\\lagu\\a.mp3"}"#).unwrap();
+        let opened = Studio::open(&dir);
+        assert_eq!(opened.book().rotation, ["D:\\lagu\\a.mp3"]);
+        opened.change(|b| { b.rotation.clear(); Ok(()) }).unwrap();
+        assert!(Studio::open(&dir).book().rotation.is_empty(), "pilihan yang dikosongkan tidak muncul lagi");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

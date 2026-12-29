@@ -30,6 +30,32 @@ pub fn seconds(text: &str) -> Result<f64, String> {
     Ok((made.min(high) * 100.0).round() / 100.0)
 }
 
+/// Paling banyak satu rentang langkah diulang.
+pub const ROUNDS: u32 = 100;
+
+/// Isian Ulangi: "8", acak dari daftar "3, 5", atau acak dalam rentang "6-10". Kosong berarti sekali.
+fn counts(text: &str) -> Result<Vec<(u32, u32)>, String> {
+    if text.trim().is_empty() {
+        return Ok(vec![(1, 1)]);
+    }
+    let wrong = || format!("Isi Ulangi \"{}\" tidak dikenal. Contoh: 8, atau 6-10 untuk acak dalam rentang.", text.trim());
+    let number = |t: &str| t.trim().parse::<u32>().map(|n| n.clamp(1, ROUNDS)).map_err(|_| wrong());
+    text.split(',')
+        .map(|part| {
+            let (a, b) = part.split_once(['-', '–']).unwrap_or((part, part));
+            let (a, b) = (number(a)?, number(b)?);
+            Ok((a.min(b), a.max(b)))
+        })
+        .collect()
+}
+
+/// Berapa kali langkahnya dijalankan kali ini.
+pub fn rounds(text: &str) -> Result<u32, String> {
+    let list = counts(text)?;
+    let (low, high) = list[random(list.len())];
+    Ok(low + random((high - low) as usize + 1) as u32)
+}
+
 enum Part {
     Text(String),
     Any(Vec<String>),
@@ -153,6 +179,17 @@ mod tests {
         assert_eq!(choices("{{A|B}} yuk"), "{{A|B}} yuk");
         assert_eq!(choices("Beli"), "Beli");
         assert!(["BELI", "CEK DISINI"].contains(&fill(&choices("BELI|CEK DISINI|"), &Vars::new(), &[]).unwrap().as_str()));
+    }
+
+    #[test]
+    fn rounds_are_whole_and_bounded() {
+        for (text, low, high) in [("", 1, 1), ("0", 1, 1), ("8", 8, 8), (" 6 - 10 ", 6, 10), ("10-6", 6, 10), ("3,5", 3, 5), ("999", ROUNDS, ROUNDS)] {
+            assert!((0..100).all(|_| (low..=high).contains(&rounds(text).unwrap())), "{text:?}");
+        }
+        assert!((0..200).all(|_| [3, 5].contains(&rounds("3,5").unwrap())));
+        for bad in ["x", "2.5", "-3", "3-", "1-2-3", ","] {
+            assert!(rounds(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

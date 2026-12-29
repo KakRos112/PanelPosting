@@ -5,6 +5,7 @@ mod cdp;
 mod chrome;
 mod cookies;
 mod cover;
+mod engine;
 mod flow;
 mod log;
 mod mirror;
@@ -62,6 +63,7 @@ struct App {
     /// Alasan status belum bisa ditulis ke Excel, menurut ID sumber
     unwritten: Mutex<BTreeMap<String, String>>,
     /// Tab Produksi, dengan antrean dan jendela Chrome-nya sendiri
+    engine: engine::Engine,
     studio: produce::Studio,
 }
 
@@ -1144,14 +1146,16 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
     let (from, only) = (work.from, work.only);
     let (video, phone) = (work.video_name(), !account.kind.is_empty());
     let ends = store::sections(&task.steps)?;
-    let mut skip = 0;
+    let mut course = store::Course::new(&task.steps, from, only)?;
+    let mut told: Option<store::Round> = None;
+    let mut laps = 0;
     // Sekali terposting, langkah penutup yang gagal atau dihentikan tidak mengubah hasilnya.
     let mut posted = false;
     let sent = |text: &str| Ok(format!("{video} terposting.{text}"));
     let title = |index: usize, step: &Step| if step.label.trim().is_empty() { format!("Langkah {}", index + 1) } else { step.label.clone() };
-    let tell = |id: &str, state: &str, text: &str| {
+    let tell = |id: &str, state: &str, text: &str, turn: &str| {
         let at = task.steps.iter().position(|s| s.id == id).unwrap_or(0);
-        let label = title(at, &task.steps[at]);
+        let label = format!("{}{turn}", title(at, &task.steps[at]));
         let result = json!({ "id": id, "state": state, "text": text, "at": at + 1, "total": task.steps.len(), "label": label });
         app.job.lock().unwrap().results.insert(id.into(), result.clone());
         if let (Some(pane), "run") = (&*app.cover.lock().unwrap(), state) {
@@ -1159,26 +1163,42 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
         }
         let _ = handle.emit("step", result);
     };
-    for (index, step) in task.steps.iter().enumerate().skip(from).take(if only { 1 } else { usize::MAX }) {
-        if index < skip || ["note", "endif"].contains(&step.action.as_str()) {
+    while let Some(index) = course.step()? {
+        let step = &task.steps[index];
+        if course.round != told {
+            told = course.round;
+            // Hasil putaran sebelumnya dihapus, supaya tanda selesainya tidak dikira milik putaran ini.
+            if let Some(round) = told {
+                laps = round.total;
+                let (id, inner) = (&task.steps[round.end].id, &task.steps[round.start..round.end]);
+                let result = json!({ "id": id, "state": "", "round": round.now, "rounds": round.total, "steps": inner.iter().map(|s| &s.id).collect::<Vec<_>>() });
+                let mut job = app.job.lock().unwrap();
+                inner.iter().for_each(|s| drop(job.results.remove(&s.id)));
+                job.results.insert(id.clone(), result.clone());
+                drop(job);
+                let _ = handle.emit("round", result);
+            }
+        }
+        let turn = told.map(|r| format!(" (putaran {} dari {})", r.now, r.total)).unwrap_or_default();
+        if ["note", "endif"].contains(&step.action.as_str()) {
             continue;
         }
         if step.off && !only {
             // Mematikan "Bila muncul" mematikan seluruh bagiannya.
-            skip = ends.get(&index).copied().unwrap_or(skip);
+            course.skip(ends.get(&index).copied().unwrap_or(0));
             continue;
         }
         if work.posting.is_none() {
             hold(handle, app, account)?;
         }
-        tell(&step.id, "run", "Berjalan…");
+        tell(&step.id, "run", "Berjalan…", &turn);
         let begun = Instant::now();
         let value = template::fill(&step.value, vars, &[]);
         let ready = if phone { filled(step, vars) } else { Ok(step.clone()) };
         let note = |kind: &str, text: &str, detail: String, shot: String| {
             let name = if step.label.is_empty() { &step.action } else { &step.label };
             let seconds = begun.elapsed().as_secs_f64();
-            app.note(handle, Entry { kind: kind.into(), step: format!("{}. {name}", index + 1), text: text.into(), detail, seconds, shot, ..Default::default() });
+            app.note(handle, Entry { kind: kind.into(), step: format!("{}. {name}{turn}", index + 1), text: text.into(), detail, seconds, shot, ..Default::default() });
         };
         let done = match (step.action.as_str(), &work.posting) {
             ("publish", None) => Ok(Done::Halt(format!("Siap. Periksa di {}. Belum dipublikasikan.", if phone { "HP" } else { "Chrome" }))),
@@ -1195,18 +1215,44 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
                         app.posting(handle, id, |p| (p.status, p.note, p.shot, p.done) = (status, text.clone(), shot.clone(), log::now()))?;
                         if status == Status::Check {
                             note("halt", &text, describe(ready.as_ref().unwrap_or(step), &value, runner), shot);
-                            tell(&step.id, "halt", &text);
+                            tell(&step.id, "halt", &text, &turn);
                             return Err(format!("{UNCLEAR}{text}"));
                         }
                         note("ok", &text, String::new(), shot);
-                        tell(&step.id, "ok", &text);
+                        tell(&step.id, "ok", &text, &turn);
                         posted = true;
                         continue;
                     }
                     Err(error) => Err(error),
                 }
             }
+            ("repeat", _) => Ok(Done::Ok(match std::mem::take(&mut laps) {
+                0 => "Tidak ada yang diulang".into(),
+                laps => format!("Dijalankan {laps} kali"),
+            })),
             ("delay", _) => value.clone().and_then(|value| nap(handle, app, account, &step.id, &value)),
+            ("scroll", _) => value.clone().and_then(|value| {
+                let total = template::rounds(&step.times)?;
+                let mut last = Done::Ok(String::new());
+                for now in 1..=total {
+                    if now > 1 {
+                        if !step.rest.trim().is_empty() {
+                            nap(handle, app, account, &step.id, &step.rest)?;
+                        }
+                        if app.stop.load(Ordering::SeqCst) {
+                            return Err("Dihentikan.".into());
+                        }
+                        hold(handle, app, account)?;
+                    }
+                    if total > 1 {
+                        let result = json!({ "id": step.id, "state": "run", "text": "Berjalan…", "round": now, "rounds": total, "steps": [], "at": index + 1, "total": task.steps.len(), "label": format!("{}{turn} ({now} dari {total})", title(index, step)) });
+                        app.job.lock().unwrap().results.insert(step.id.clone(), result.clone());
+                        let _ = handle.emit("round", result);
+                    }
+                    last = runner.act(ready.as_ref()?, &value)?;
+                }
+                Ok(if total > 1 { Done::Ok(format!("Digulir {total} kali")) } else { last })
+            }),
             // Login tetap tersimpan, sama dengan tombol Tutup Chrome.
             ("window", _) if !phone => (|| {
                 let hide = step.value != store::SHOW;
@@ -1229,18 +1275,18 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
                     })?;
                 }
                 note("ok", &text, String::new(), String::new());
-                tell(&step.id, "ok", &text)
+                tell(&step.id, "ok", &text, &turn)
             }
             Ok(Done::Skipped(text)) => {
                 if step.action == "if" {
-                    skip = ends.get(&index).copied().unwrap_or(skip);
+                    course.skip(ends.get(&index).copied().unwrap_or(0));
                 }
                 note("skip", &text, describe(ready.as_ref().unwrap_or(step), &value, runner), String::new());
-                tell(&step.id, "skip", &text)
+                tell(&step.id, "skip", &text, &turn)
             }
             Ok(Done::Halt(text)) => {
                 note("halt", &text, String::new(), String::new());
-                tell(&step.id, "halt", &text);
+                tell(&step.id, "halt", &text, &turn);
                 if posted {
                     return sent("");
                 }
@@ -1248,7 +1294,7 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
             }
             Err(_) if app.stop.load(Ordering::SeqCst) => {
                 note("stop", "Dihentikan di langkah ini.", String::new(), String::new());
-                tell(&step.id, "stop", "Dihentikan di langkah ini.");
+                tell(&step.id, "stop", "Dihentikan di langkah ini.", &turn);
                 if posted {
                     return sent(" Langkah sesudahnya dihentikan.");
                 }
@@ -1264,7 +1310,7 @@ fn walk(handle: &AppHandle, app: &App, work: &Work, vars: &template::Vars, runne
                 if shot.is_some() {
                     text = format!("{text} Gambar layarnya ada di Log.");
                 }
-                tell(&step.id, "fail", &text);
+                tell(&step.id, "fail", &text, &turn);
                 if posted {
                     return sent(&format!(" Langkah penutup \"{}\" gagal.", title(index, step)));
                 }
@@ -1546,11 +1592,14 @@ fn main() {
             let mut log = Log::open(dir.join("log.jsonl"));
             log.adopt(&store.data.tasks.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>());
             let log = Mutex::new(log);
-            app.manage(App { studio: produce::Studio::open(&dir), mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())), unwritten: Default::default() });
+            app.manage(App { engine: engine::Engine::new(&dir), studio: produce::Studio::open(&dir), mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())), unwritten: Default::default() });
             notify::register(app.handle());
             view::tray(app)?;
             let handle = app.handle().clone();
             std::thread::spawn(move || schedule(handle));
+            let handle = app.handle().clone();
+            // Dinyalakan sejak awal, supaya ekstensi Shopee bisa mengirim produk. Kegagalannya tampil di tab Studio.
+            std::thread::spawn(move || handle.state::<App>().engine.start());
             let handle = app.handle().clone();
             std::thread::spawn(move || write_sheets(handle));
             Ok(())
@@ -1558,7 +1607,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_apps, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste, mirror_lock, mirror_volume,
             open_chrome, close_chrome, import_cookies, videos, set_folder, pick_folder, select_source, save_source, delete_source, read_source, fill_source, set_source_time, set_source_content, open_source, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, posting_files, read_shot, view::compact, view::to_tray,
-            produce::produce_state, produce::produce_products, produce::produce_image, produce::produce_history, produce::produce_add_preset, produce::produce_delete_preset, produce::produce_options, produce::produce_choices, produce::produce_item, produce::produce_plan, produce::produce_start, produce::produce_act, produce::produce_stop, produce::produce_lock, produce::studio_on, produce::studio_start, produce::studio_open, produce::shopee_open, produce::produce_flow, produce::produce_credits, produce::produce_save_flow, produce::produce_select_flow, produce::produce_delete_flow
+            produce::produce_state, produce::produce_products, produce::produce_image, produce::produce_photo, produce::produce_history, produce::produce_add_preset, produce::produce_sent, produce::produce_delete_preset, produce::produce_options, produce::produce_choices, produce::produce_item, produce::produce_plan, produce::produce_start, produce::produce_act, produce::produce_stop, produce::produce_lock, produce::studio_state, produce::studio_start, produce::studio_link, produce::shopee_open, produce::produce_flow, produce::produce_credits, produce::produce_save_flow, produce::produce_select_flow, produce::produce_delete_flow
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")

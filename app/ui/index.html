@@ -48,13 +48,17 @@
   <section id="library" aria-label="Konten dan posting">
     <div class="tabline">
     <div class="tabs" role="tablist">
-      <button id="tabContent" role="tab" aria-selected="true" aria-controls="contentPane">Konten</button>
+      <button id="tabStudio" role="tab" aria-selected="false" aria-controls="studioPane">Studio</button>
       <button id="tabMake" role="tab" aria-selected="false" aria-controls="makePane">Produksi</button>
+      <button id="tabContent" role="tab" aria-selected="true" aria-controls="contentPane">Konten</button>
       <button id="tabPosts" role="tab" aria-selected="false" aria-controls="postsPane">Posting</button>
       <button id="tabScreen" class="phone" role="tab" aria-selected="false" aria-controls="screenPane">Layar HP</button>
     </div>
+    <button id="studioOutside" type="button" class="only" data-icon="browser" aria-label="Buka di browser" data-tip="Buka halaman Studio ini di browser biasa." hidden></button>
     <button id="brief" type="button" hidden></button>
     </div>
+    <div id="studioBar" class="bar" hidden><p class="hint" id="studioNote" role="status"></p><button id="studioButton" class="main"></button></div>
+    <div id="studioPane" class="pane" role="tabpanel" aria-labelledby="tabStudio" hidden></div>
     <div id="contentPane" class="pane" role="tabpanel" aria-labelledby="tabContent">
       <div id="sourceBar" class="bar chrome">
         <label for="source">Sumber</label>
@@ -87,7 +91,6 @@
       <ol id="sheet" aria-label="Isi Excel" hidden></ol>
     </div>
     <div id="makePane" class="pane" role="tabpanel" aria-labelledby="tabMake" hidden>
-      <div id="studioBar" class="bar"><p class="hint" id="studioNote" role="status"></p><button id="studioButton"></button></div>
       <div id="makeNow" role="status" hidden>
         <p><strong id="makeText"></strong> <span id="makeLeft"></span></p>
         <button id="makeLock" class="main" data-icon="lock-key" aria-label="Kunci lagi" data-tip="Pasang lagi peringatan di jendela Flow, supaya tidak ada yang terklik.">Kunci lagi</button>
@@ -182,7 +185,7 @@
       <button id="addStep" class="only" data-icon="plus" aria-label="Tambah langkah" data-tip="Sisipkan langkah baru di bawah langkah yang dipilih."></button>
     </div>
     <div id="notice" class="notice"><span role="status"></span><button id="noticeClose" class="only" data-icon="x" aria-label="Tutup pesan" data-tip="Hapus pesan ini."></button></div>
-    <div class="steps-head" aria-hidden="true"><span>No</span><span>Aksi</span><span>Langkah</span><span></span><span></span></div>
+    <div class="steps-head"><span aria-hidden="true">No</span><span aria-hidden="true">Aksi</span><span aria-hidden="true">Langkah</span><span></span><button id="foldAll" class="only" data-icon="caret-down" aria-label="Tutup semua grup" data-tip="" hidden></button></div>
     <ol id="steps" role="listbox" aria-label="Langkah" tabindex="0"></ol>
     <div id="editor"></div>
     <p id="logOf" class="hint"></p>
@@ -239,10 +242,11 @@
 
 <dialog id="setupDialog"><form method="dialog">
   <h2>Setelan produksi</h2>
-  <div class="bar"><strong>Setelan gambar bawaan</strong><span class="grow"></span><button type="button" id="presetNew" data-icon="plus" aria-label="Ambil dari Studio" data-tip="Salin wajah, gaya, latar, dan pilihan dari satu hasil di Rupa Studio.">Ambil dari Studio</button></div>
+  <div class="bar"><strong>Setelan gambar bawaan</strong><span class="grow"></span><button type="button" id="presetNew" data-icon="plus" aria-label="Ambil dari Studio" data-tip="Salin wajah, gaya, latar, dan pilihan dari satu hasil di Rupa Studio. Tanpa membuat gambar dulu, klik Pakai di Panel di tab Studio.">Ambil dari Studio</button></div>
   <div id="presets"></div>
-  <div class="bar"><strong>Folder lagu</strong><span id="makeSongs" class="hint"></span><span class="grow"></span><button type="button" id="songsPick" data-icon="folder-open" aria-label="Pilih folder lagu" data-tip="Folder berisi MP3 yang durasinya sama dengan video.">Pilih</button></div>
-  <label>Lagu bawaan <select id="makeMusic"></select></label>
+  <div class="bar"><strong>Folder lagu</strong><span id="makeSongs" class="hint"></span><span class="grow"></span><button type="button" id="songsPick" data-icon="folder-open" aria-label="Pilih folder lagu" data-tip="Folder berisi MP3. Videonya memakai bagian awal lagu, sepanjang durasi video.">Pilih</button></div>
+  <p id="songsNote" class="hint" aria-live="polite"></p>
+  <div id="songList" role="group" aria-label="Lagu yang dipakai bergantian"></div>
   <label>Simpan video ke subfolder <select id="makeTarget"></select></label>
   <label class="tickline"><input id="makeReview" type="checkbox"> <span>Periksa gambar dulu sebelum kredit Flow terpakai</span></label>
   <label class="tickline"><input id="makeHidden" type="checkbox"> <span>Sembunyikan jendela Flow selama bekerja</span></label>
@@ -316,6 +320,12 @@
 <dialog id="filmDialog"><form method="dialog">
   <div class="film-head"><h2 id="filmTitle"></h2><button value="cancel" class="only" data-icon="x" aria-label="Tutup" data-tip="Tutup video. Escape atau klik di luarnya juga menutup.">Tutup</button></div>
   <div class="frame" id="filmFrame"></div>
+</form></dialog>
+
+<dialog id="photoDialog"><form method="dialog">
+  <div class="film-head"><h2 id="photoTitle"></h2><button value="cancel" class="only" data-icon="x" aria-label="Tutup" data-tip="Tutup foto. Escape atau klik di luarnya juga menutup.">Tutup</button></div>
+  <img id="photoLarge" alt="">
+  <div id="photoMove" class="bar"><button type="button" id="photoBack">Sebelumnya</button><span id="photoCount"></span><button type="button" id="photoNext">Berikutnya</button></div>
 </form></dialog>
 
 <dialog id="shotDialog"><form method="dialog">

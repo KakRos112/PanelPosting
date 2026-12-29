@@ -1,5 +1,6 @@
 import { createMirror } from './mirror.js';
 import { createProduce } from './produce.js';
+import { createStudio } from './studio.js';
 
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -17,6 +18,7 @@ const ACTIONS = {
   window: ['Jendela Chrome', false, ''],
   close: ['Tutup browser', false, ''],
   halt: ['Berhenti', false, 'Pesan'],
+  repeat: ['Ulangi', false, ''],
   note: ['Pemisah', false, ''],
 };
 const BY = { xpath: 'XPath', text: 'Teks persis', contains: 'Mengandung teks', css: 'CSS' };
@@ -39,6 +41,7 @@ const PHONE_ACTIONS = {
   close: ['Tutup aplikasi', false, ''],
   home: ['Ke beranda HP', false, ''],
   halt: ['Berhenti', 'boleh', 'Pesan'],
+  repeat: ['Ulangi', false, ''],
   note: ['Pemisah', false, ''],
 };
 const PHONE_BY = { text: 'Teks persis', contains: 'Mengandung teks', id: 'ID elemen', point: 'Titik di layar (persen)' };
@@ -51,7 +54,7 @@ const appName = (value) => (APPS.includes(value) ? value : value.match(/^(.+) \(
 /** Aplikasi yang terpasang, per serial HP. Dibaca sekali, lalu lagi bila tombol muat ulang ditekan. */
 const installed = {};
 const FIELDS = ['caption', 'link', 'hashtag', 'keyword'];
-const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question', product: 'shopping-bag', close: 'x-square', home: 'house', wake: 'lock-key-open', window: 'monitor' };
+const KIND = { open: 'globe', click: 'cursor-click', type: 'text-t', upload: 'upload-simple', wait: 'hourglass-medium', key: 'keyboard', delay: 'timer', publish: 'paper-plane-tilt', halt: 'hand-palm', send: 'upload-simple', share: 'share-fat', app: 'squares-four', scroll: 'arrows-vertical', if: 'question', product: 'shopping-bag', close: 'x-square', home: 'house', wake: 'lock-key-open', window: 'monitor', repeat: 'arrows-clockwise' };
 /** Penjelasan tiap aksi, tampil di pilihan Aksi dan di ikon langkah. Yang berbeda di HP ada di PHONE_ABOUT. */
 const ABOUT = {
   open: 'Membuka alamat di Chrome.',
@@ -65,6 +68,7 @@ const ABOUT = {
   halt: 'Berhenti supaya sisanya kamu kerjakan sendiri. Tugas yang berhenti sebelum Publikasikan tidak bisa dijadwalkan.',
   close: 'Menutup Chrome. Login tetap tersimpan.',
   window: 'Menyembunyikan atau menampilkan jendela Chrome untuk tugas ini saja (mode headless). Selalu menjadi langkah 1, supaya jendelanya tidak sempat muncul.',
+  repeat: 'Mengulang langkah-langkah di atasnya, misalnya Jeda dan Gulir, sebanyak yang kamu isi. Taruh tepat di bawah langkah terakhir yang diulang.',
   note: 'Judul untuk mengelompokkan langkah di daftar. Tidak menjalankan apa pun.',
 };
 const PHONE_ABOUT = {
@@ -1883,7 +1887,8 @@ $('filmDialog').addEventListener('close', () => {
   $('filmFrame').replaceChildren();
 });
 // Isi dialog menutupi seluruh kotaknya, jadi klik yang mengenai dialog sendiri berarti di luarnya.
-$('filmDialog').addEventListener('click', (event) => event.target === $('filmDialog') && $('filmDialog').close());
+const closeOutside = (dialog) => dialog.addEventListener('click', (event) => event.target === dialog && dialog.close());
+closeOutside($('filmDialog'));
 
 async function showShot(post) {
   try {
@@ -2133,11 +2138,22 @@ function showPosts() {
   $('posts').scrollTop = top;
 }
 
-const TABS = { content: ['tabContent', 'contentPane'], make: ['tabMake', 'makePane'], posts: ['tabPosts', 'postsPane'], screen: ['tabScreen', 'screenPane'] };
+/** Status posting tiap video untuk kolom Posting di Daftar produk Studio. */
+const STUDIO_STATUS = { waiting: 'next', running: 'next', publishing: 'next', missed: 'failed' };
+function panelPosts() {
+  const posts = {};
+  for (const p of data?.postings ?? []) {
+    (posts[p.video.replaceAll('/', '\\').toLowerCase()] ??= []).push({ name: account(p.account)?.name ?? 'Akun dihapus', status: STUDIO_STATUS[p.status] ?? p.status, label: STATUS[p.status][0], time: p.done || p.time ? when(p.done || p.time) : '' });
+  }
+  return posts;
+}
+const TABS = { content: ['tabContent', 'contentPane'], studio: ['tabStudio', 'studioPane'], make: ['tabMake', 'makePane'], posts: ['tabPosts', 'postsPane'], screen: ['tabScreen', 'screenPane'] };
 let tab = 'content';
-const produce = createProduce({ el, icon, hint, notice, submit, menu, videosChanged: async () => { await loadVideos(); await sync(); } });
+const studio = createStudio({ icon, hint, notice, presetSent: () => showTab('make'), makeVideos: (ids) => { showTab('make'); produce.pick(ids); }, posts: panelPosts });
+const produce = createProduce({ el, icon, hint, notice, submit, menu, studio, copier, thumb, openFilm, closeOutside, videosChanged: async () => { await loadVideos(); await sync(); } });
 function showTab(name) {
   tab = name;
+  studio.show(name);
   produce.show(name === 'make');
   stopFilm();
   for (const [key, [button, pane]] of Object.entries(TABS)) {
@@ -2486,15 +2502,24 @@ function tidyGroups(list) {
 const FOLDED = 'grup-tutup';
 const folded = new Set(JSON.parse(localStorage.getItem(FOLDED) || '[]'));
 function fold(id, shut = !folded.has(id)) {
-  if (shut) folded.add(id);
-  else folded.delete(id);
+  foldThese([id], shut);
+}
+function foldThese(ids, shut) {
+  for (const id of ids) {
+    if (shut) folded.add(id);
+    else folded.delete(id);
+  }
   const known = new Set(data.tasks.flatMap((t) => t.steps.map((s) => s.id)));
   localStorage.setItem(FOLDED, JSON.stringify([...folded].filter((x) => known.has(x))));
   // Langkah yang isiannya terbuka tidak boleh ikut hilang dari daftar.
-  if (shut && steps()[at()]?.group === id && selected !== id) selected = null;
+  if (shut && ids.includes(steps()[at()]?.group) && !ids.includes(selected)) selected = null;
   drawSteps();
   drawEditor();
 }
+const groupIds = () => steps().filter(isGroup).map((s) => s.id);
+/** Selama masih ada grup yang terbuka, tombolnya menutup semuanya. */
+const anyOpen = () => groupIds().some((id) => !folded.has(id));
+$('foldAll').onclick = () => foldThese(groupIds(), anyOpen());
 const tucked = (step) => !!step.group && !isGroup(step) && folded.has(step.group);
 
 /** Langkah yang dipilih bersama lewat Ctrl+klik atau Shift+klik. Kosong berarti hanya `selected`. */
@@ -2536,7 +2561,43 @@ function drawSteps() {
   list.replaceChildren(...steps().map(row));
   if (!steps().length) list.append(el('li', { className: 'empty note', textContent: '' }, el('span'), el('span', { textContent: 'Belum ada langkah. Klik Tambah langkah.' })));
   list.scrollTop = top;
+  $('foldAll').hidden = !groupIds().length;
+  $('foldAll').setAttribute('aria-expanded', anyOpen());
+  hint($('foldAll'), anyOpen() ? 'Tutup semua grup' : 'Buka semua grup', anyOpen() ? 'Klik untuk menutup isi semua grup sekaligus.' : 'Klik untuk membuka isi semua grup sekaligus.');
   stepButtons();
+}
+
+/** Isian Berapa kali di langkah Ulangi: [penjelasan, isiannya salah, tanda di daftar langkah]. Aturannya sama dengan `rounds` di template.rs. */
+function repeatText(value) {
+  if (!value.trim()) return ['Kosong berarti jalan sekali.', false, '1×'];
+  const list = value.split(',').map((part) => part.split(/[-–]/).map((t) => (/^\s*\d+\s*$/.test(t) ? Math.min(100, Math.max(1, Number(t))) : NaN)));
+  if (list.some((p) => p.length > 2 || p.some(Number.isNaN))) return ['Isian ini tidak dikenal, jadi tugasnya tidak bisa dijalankan. Contoh: 8 atau 6-10.', true, '?'];
+  const ranges = list.map(([a, b = a]) => [Math.min(a, b), Math.max(a, b)]);
+  const names = ranges.map(([a, b]) => (a === b ? `${a}` : `${a} sampai ${b}`));
+  const mark = `${ranges.map(([a, b]) => (a === b ? a : `${a}-${b}`)).join(',')}×`;
+  if (ranges.length === 1 && ranges[0][0] === ranges[0][1]) return [`Total dijalankan ${names[0]} kali.`, false, mark];
+  return [`Acak tiap kali berjalan: ${names.length > 1 ? `${names.slice(0, -1).join(', ')} atau ${names.at(-1)}` : names[0]} kali.`, false, mark];
+}
+/** Langkah di atas Ulangi yang bisa menjadi awalnya: sampai Ulangi, Publikasikan, atau Jendela Chrome sebelumnya. */
+function starts(step) {
+  const above = steps().slice(0, steps().indexOf(step));
+  const stop = above.findLastIndex((s) => s.action === 'window' || (['repeat', 'publish'].includes(s.action) && !s.off));
+  return above.slice(stop + 1).filter((s) => !['note', 'endif'].includes(s.action));
+}
+const nameOf = (step) => step.label || (step.action === 'app' && appName(step.value) ? `Buka ${appName(step.value)}` : acts()[step.action]?.[0] ?? step.action);
+/** Tambahan nama langkah Gulir yang diulang, misalnya " · 8×". */
+function scrollMark(step) {
+  const { round, rounds } = results[step.id] ?? {};
+  if (round) return ` · ${round} dari ${rounds}`;
+  const mark = step.action === 'scroll' ? repeatText(step.times || '')[2] : '1×';
+  return mark === '1×' ? '' : ` · ${mark}`;
+}
+/** Tulisan langkah Ulangi di daftar, misalnya "Ulangi langkah 2 sampai 3 · 8×". */
+function repeatName(step) {
+  const from = starts(step).find((s) => s.id === step.start);
+  const [first, last] = [steps().indexOf(from) + 1, steps().indexOf(step)];
+  const { round, rounds } = results[step.id] ?? {};
+  return `${step.label || 'Ulangi'} ${from ? `langkah ${first === last ? first : `${first} sampai ${last}`}` : '(langkah awal belum dipilih)'} · ${round ? `putaran ${round} dari ${rounds}` : repeatText(step.value)[2]}`;
 }
 
 /** Sisa waktu langkah Jeda yang sedang berjalan: { id, seconds }. */
@@ -2595,7 +2656,7 @@ function row(step, index) {
   const state = results[step.id]?.state || '';
   const note = ['note', 'endif'].includes(step.action);
   const need = !state && needsTarget(step);
-  const name = step.label || (step.action === 'app' && appName(step.value) ? `Buka ${appName(step.value)}` : acts()[step.action]?.[0] ?? step.action);
+  const name = step.action === 'repeat' ? repeatName(step) : nameOf(step) + scrollMark(step);
   const li = el('li', { className: `${state} ${step.off ? 'off' : ''} ${need ? 'need' : ''} ${note ? 'note' : ''} ${inside(index) ? 'inside' : ''} ${step.group ? 'member' : ''} ${chosen.has(step.id) ? 'chosen' : ''}`, hidden: tucked(step) },
     el('span', { className: 'dim', textContent: index + 1 }));
   if (!note) li.append(hint(el('span', { className: 'dim kind', role: 'img' }, icon(KIND[step.action] || 'minus')), acts()[step.action]?.[0] ?? step.action, about(step.action)));
@@ -2614,7 +2675,7 @@ function row(step, index) {
     }
     const look = acts()[step.action]?.[1] ? [hint(el('button', { type: 'button', tabIndex: -1, disabled: busy, onclick: () => showStep(step) }, icon('eye')), `Tunjukkan di ${DEVICE()}`, onPhone() ? 'Membekukan tab Layar HP dan menandai elemen langkah ini, tanpa mengetuknya.' : 'Menandai elemen langkah ini di halaman selama 4 detik, tanpa mengkliknya.')] : [];
     if (step.action === 'window') look.push(hint(el('span', { className: 'dim kind', role: 'img' }, icon('lock-key')), 'Tetap di langkah 1', 'Jendela Chrome berlaku sejak tugas dimulai, jadi tidak bisa dipindah. Bisa dimatikan atau dihapus lewat klik kanan.'));
-    li.append(result, el('div', { className: 'acts' }, ...look, act('play', 'Coba langkah ini', 'Menjalankan satu langkah ini saja. Klik kanan untuk menjalankan dari sini sampai selesai.')));
+    li.append(result, el('div', { className: 'acts' }, ...look, ...(step.action === 'repeat' ? [] : [act('play', 'Coba langkah ini', 'Menjalankan satu langkah ini saja. Klik kanan untuk menjalankan dari sini sampai selesai.')])));
   }
   if (step.action === 'note') li.dataset.tone = toneOf(step);
   if (step.group) {
@@ -2686,7 +2747,7 @@ function arrange(edit, next = selected) {
   render();
 }
 const fresh = (step) => ({ ...step, id: crypto.randomUUID() });
-const blank = () => fresh({ group: '', label: '', action: 'click', by: onPhone() ? 'text' : 'xpath', target: '', near: '', value: '', timeout: 20, optional: false, off: false });
+const blank = () => fresh({ group: '', label: '', action: 'click', by: onPhone() ? 'text' : 'xpath', target: '', near: '', value: '', start: '', times: '0', rest: '', timeout: 20, optional: false, off: false });
 
 /** Sisipkan di bawah yang terpilih. Di dalam grup, langkahnya ikut grup itu; grup baru selalu di luar grup lain. */
 function insert(...made) {
@@ -2703,7 +2764,7 @@ function insert(...made) {
 function clones(list) {
   const ids = new Map(list.map((s) => [s.id, crypto.randomUUID()]));
   const heads = new Set(list.filter(isGroup).map((s) => s.id));
-  return list.map((s) => ({ ...s, id: ids.get(s.id), group: heads.has(s.group) ? ids.get(s.group) : '' }));
+  return list.map((s) => ({ ...s, id: ids.get(s.id), group: heads.has(s.group) ? ids.get(s.group) : '', start: ids.get(s.start) ?? s.start ?? '' }));
 }
 function drop(gone) {
   if (!gone.length) return;
@@ -2856,7 +2917,7 @@ $('steps').oncontextmenu = (event) => {
       ['Hapus grup dan isinya', () => drop(targets()), locked(), 'trash'],
     ]);
   }
-  const still = busy || ['note', 'endif'].includes(step.action);
+  const still = busy || ['note', 'endif', 'repeat'].includes(step.action);
   const beside = groupBeside();
   menu(event.clientX, event.clientY, [
     ['Coba langkah ini', () => run(at(), true), still, 'play'],
@@ -2986,7 +3047,9 @@ function drawEditor() {
     // Langkah baru belum punya nama; ketiga aksi ini tidak perlu isian lain.
     if (key === 'action' && ['product', 'close', 'home', 'window', 'wake'].includes(value) && !step.label.trim()) step.label = acts()[value][0];
     if (key === 'action' && value === 'window') Object.assign(step, { value: 'Sembunyikan' });
-    if (key === 'action' && (['app', 'close', 'note'].includes(value) || step.action === 'note')) step.value = '';
+    if (key === 'action' && (['app', 'close', 'note'].includes(value) || ['note', 'repeat'].includes(step.action))) step.value = '';
+    // Bawaannya dua langkah di atasnya, misalnya Jeda dan Gulir.
+    if (key === 'action' && value === 'repeat') Object.assign(step, { value: '2', start: starts(step).slice(-2)[0]?.id ?? '' });
     step[key] = value;
     if (key === 'action' && value === 'window') {
       pin(steps());
@@ -3074,7 +3137,30 @@ function drawEditor() {
       return node;
     }))));
   }
-  if (step.action === 'delay') {
+  if (step.action === 'repeat') {
+    const list = starts(step);
+    const told = el('p');
+    const tell = () => {
+      const [text, bad] = repeatText(step.value);
+      told.textContent = list.length ? text : 'Belum ada langkah di atasnya yang bisa diulang. Geser langkah ini ke bawah langkah yang mau diulang.';
+      told.className = bad || !list.length ? 'hint warn' : 'hint';
+    };
+    tell();
+    const known = list.some((s) => s.id === step.start);
+    parts.push(el('div', { className: 'pair' },
+      el('label', {}, 'Ulangi mulai dari', el('select', { onchange: (e) => save('start', e.target.value, true) },
+        ...(known ? [] : [el('option', { value: '', textContent: 'Pilih langkah', selected: true, disabled: true })]),
+        ...list.map((s) => el('option', { value: s.id, textContent: `${steps().indexOf(s) + 1}. ${nameOf(s)}`, selected: s.id === step.start })))),
+      hint(input('Berapa kali', 'value', { inputMode: 'numeric', oninput: (e) => {
+        save('value', e.target.value);
+        tell();
+      } }), 'Berapa kali dijalankan', [
+        '8 = total 8 kali',
+        '6-10 = acak antara 6 sampai 10 kali',
+        '3,5 = acak salah satu: 3 atau 5 kali',
+        'Jeda acak yang ikut diulang diundi lagi di tiap putaran. Paling banyak 100 kali.',
+      ].join('\n'))), told, el('p', { className: 'hint', textContent: 'Yang diulang: dari langkah itu sampai tepat di atas langkah Ulangi ini.' }));
+  } else if (step.action === 'delay') {
     const told = el('p');
     const tell = () => {
       const [text, bad] = delayText(step.value);
@@ -3117,6 +3203,22 @@ function drawEditor() {
         store();
       }, onblur: (e) => (e.target.value = far) }))),
     el('p', { className: 'hint', textContent: '5 sampai 60. Misalnya 10 untuk sedikit, 50 untuk setengah layar. Yang cepat meluncur lebih jauh dari angkanya; di TikTok atau Reels biasanya pindah satu video.' }));
+    const told = el('p');
+    const tell = () => {
+      const [text, bad, mark] = repeatText(step.times || '');
+      const [pause, wrong] = step.rest?.trim() ? delayText(step.rest) : ['', false];
+      const once = !bad && mark === '1×';
+      told.textContent = once ? '0 berarti tidak diulang, jadi gulir sekali saja.' : bad ? text : wrong ? `Jeda: ${pause}` : `${text} ${pause ? `Jeda di antaranya: ${pause}` : 'Tanpa jeda di antaranya.'}`;
+      told.className = bad || (wrong && !once) ? 'hint warn' : 'hint';
+    };
+    tell();
+    const field = (label, key, value, info) => hint(input(label, key, { value, inputMode: 'decimal', oninput: (e) => {
+      save(key, e.target.value);
+      tell();
+    } }), label, info);
+    parts.push(el('div', { className: 'pair' },
+      field('Ulangi (kali)', 'times', step.times || '0', ['0 = tidak diulang', '8 = total 8 kali gulir', '6-10 = acak antara 6 sampai 10 kali', 'Paling banyak 100 kali.'].join('\n')),
+      field('Jeda tiap ulang (detik)', 'rest', step.rest || '', ['Kosong = tanpa jeda', '5 = selalu 5 detik', '5-15 = acak antara 5 sampai 15 detik', 'Diundi lagi di setiap gulir.'].join('\n'))), told);
   }
   if (onPhone() && ['app', 'close'].includes(step.action)) {
     const serial = account().serial;
@@ -3549,6 +3651,17 @@ await listen('step', ({ payload }) => {
   const line = $('steps').querySelector(`[data-id="${CSS.escape(payload.id)}"]`);
   // Isi grup yang ditutup diwakili kepala grupnya.
   (line?.hidden ? $('steps').querySelector(`[data-id="${CSS.escape(steps().find((s) => s.id === payload.id).group)}"]`) : line)?.scrollIntoView({ block: 'nearest' });
+});
+/** Ulangi mulai putaran baru: tanda selesai dari putaran sebelumnya dihapus. */
+await listen('round', ({ payload }) => {
+  for (const id of payload.steps) delete results[id];
+  results[payload.id] = payload;
+  countdown = null;
+  if (payload.state === 'run') {
+    jobStep = payload;
+    showJobs();
+  }
+  drawSteps();
 });
 await listen('left', ({ payload }) => {
   const first = countdown?.id !== payload.id;
