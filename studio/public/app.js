@@ -446,9 +446,11 @@ const inbox = createShopeeInbox(photos => {
   zones.product();
   savePreferences();
 });
+let working = ""; // the last job seen running
 async function refresh(force = false) {
   try {
     const s = await api("status");
+    const watched = working;
     inbox.sync(s.shopee);
     completionSound.check(s.active, jobId => api("job/" + jobId));
     if (!$("status").classList.contains("connecting"))
@@ -461,6 +463,7 @@ async function refresh(force = false) {
     }
     const changed = s.active !== state.active;
     // Follow the variants as they are made, unless another result was opened.
+    if (s.active) working = s.active;
     const variant = s.active || s.batch?.at(-1);
     if (changed && id && id === state.active && variant !== id && s.batch?.includes(id) && s.batch.includes(variant)) {
       id = variant;
@@ -468,6 +471,12 @@ async function refresh(force = false) {
       job = null;
       force = true;
       completionSound.track(id);
+    } else if (s.active && id && id === watched && s.active !== id && !pending && !document.querySelector("dialog[open]")) {
+      // The panel started its next image. Someone reading an older result is left alone.
+      id = s.active;
+      idx = 0;
+      job = null;
+      force = true;
     }
     if (state.active && document.getElementById("catalog").hidden === false &&
         (!s.active || s.history.find(h=>h.id===state.active)?.count !== state.history.find(h=>h.id===state.active)?.count))

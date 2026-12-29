@@ -145,7 +145,9 @@ Foto produk dan video hasilnya bisa diklik untuk dilihat besar, dan judulnya bis
 3. Di **Belum ada gambar**, centang produknya (atau tahan dan seret mouse untuk mencentang beberapa sekaligus), lalu klik **Buat gambar**. Gambarnya dibuat satu per satu, tanpa kredit Flow dan belum perlu lagu.
 4. Di **Periksa gambar**, klik **Setujui** atau buat ulang. Bisa satu per satu atau sekaligus lewat centang. Pemeriksaan untuk **Buat gambar** bisa dimatikan di **Setelan**.
 5. Di **Siap dibuat video**, centang produknya, klik **Buat video**, lalu pilih akun Flow dan lagunya. Jumlah kredit ditampilkan dulu.
-6. Di **Selesai**, **Ganti lagu** memasang lagu lain ke video asli dari Flow tanpa kredit. Hasilnya file baru, misalnya `P007-2.mp4`, dan video lamanya tidak dihapus. Hanya untuk video yang dibuat dari tab ini dan video aslinya masih ada di `data/produksi/kerja`.
+6. Di **Selesai**, video diurutkan dari yang paling baru jadi. Ganti lewat pilihan **Terbaru dulu** / **Terlama dulu** di atas daftar. **Ganti lagu** memasang lagu lain ke video asli dari Flow tanpa kredit. Hasilnya file baru, misalnya `P007-2.mp4`, dan video lamanya tidak dihapus. Hanya untuk video yang dibuat dari tab ini dan video aslinya masih ada di `data/produksi/kerja`.
+
+Saat antrean habis, panel bersuara dan menampilkan ringkasannya di bilah hijau tab Produksi, misalnya "Produksi selesai: 3 video jadi", sampai ditutup. **Lihat hasil** membuka videonya. Bila panel di tray atau tidak sedang dilihat, muncul juga notifikasi Windows; klik untuk membuka hasilnya. Antrean yang dihentikan atau tertahan tidak dianggap selesai.
 
 **Langsung sampai video** di **Belum ada gambar** mengerjakan semuanya sekali jalan: gambar, video, lalu lagu, tanpa berhenti. Centang **Periksa gambarnya dulu sebelum dibuat video** di dialognya bila gambarnya ingin disetujui dulu; kredit baru terpakai setelah itu. Pilihan terakhir diingat.
 
@@ -155,11 +157,12 @@ Di tab **Studio**, tombol **Buat juga untuk … variasi lain** di bawah hasil ga
 
 Gambar 9:16 yang sudah dibuat di Studio untuk produk itu langsung dipakai, jadi produknya masuk ke **Siap dibuat video**. Bila gambarnya lebih dari satu, pilih dulu yang mana. **Buat gambar** selalu membuat gambar baru, kecuali untuk meneruskan yang gambarnya sudah jadi tetapi promptnya gagal.
 
-- Produk dikerjakan satu per satu. Yang gagal dilewati beserta alasannya; dua kegagalan berturut-turut, login, verifikasi, kuota, atau harga yang tidak biasa menahan antrean sampai **Lanjutkan** diklik.
+- Video dikerjakan satu per satu. Selagi satu video dibuat di Flow dan dipasangi lagu, gambar produk berikutnya disiapkan sekalian dengan jeda 5–15 detik. Yang gagal dilewati beserta alasannya; dua kegagalan berturut-turut, login, verifikasi, kuota, atau harga yang tidak biasa menahan antrean sampai **Lanjutkan** diklik.
 - Setelan Flow selalu Video, Frame dengan satu gambar awal, 9:16, Omni 1.2 Flash, 720p, x1. Tiap produk memakai project baru.
 - Tombol pembuatan di Flow hanya ditekan sekali per produk. Panel yang tertutup di tengah jalan mengambil videonya dari project yang sama. Bila hasilnya tidak jelas, statusnya **Perlu dicek di Flow** dan tidak diulang sendiri: **Cek lagi** membuka project yang sama tanpa kredit baru, **Buat ulang** memakai kredit lagi.
 - Selama bekerja, jendela Flow ditutup peringatan supaya tidak terklik. **Tutup peringatan** membukanya tanpa menghentikan proses, dan **Kunci lagi** di panel memasangnya kembali.
 - **Sembunyikan jendela Flow** di **Setelan** membuat Chrome bekerja di luar layar. Ini jendela biasa yang dipindah, bukan mode headless, supaya Google tidak menganggapnya robot. Jendelanya muncul sendiri bila perlu login atau verifikasi.
+- Chrome Flow ditutup sendiri sekitar 5 detik setelah videonya diunduh, kecuali video berikutnya di antrean memakai akun yang sama. Yang bermasalah atau kamu hentikan dibiarkan terbuka supaya bisa dilihat.
 - Tombol bernama akun di sebelah **Setelan** berisi daftar akun Flow: pilih bawaannya, tambah akun, buka jendelanya untuk login, ganti nama, atau hapus. Akun untuk satu kali jalan dipilih saat mengklik **Buat video**, dan untuk satu produk lewat ikon pensil. Video yang sudah dibayar selalu diambil dari akun yang membuatnya.
 - Sisa kredit tampil di sebelah nama akun Flow. Antrean mengeceknya sebelum dan sesudah tiap video, dan berhenti sebelum tombol pembuatan ditekan bila kreditnya kurang. **Cek kredit** di daftar akun membacanya kapan saja lewat tab sementara, tanpa memakai kredit. Akun yang belum login di panel ini ditandai **belum login**, bukan dengan angka kredit lama: klik **Buka jendelanya** untuk login, lalu **Cek kredit**.
 - **Pindah ke akun lain bila kreditnya habis**, di dialog **Buat video** dan di **Setelan**, melanjutkan video yang belum dibayar di akun Flow lain yang kreditnya cukup. Akun yang belum login dilewati. Antrean baru berhenti bila tidak ada akun yang siap.
@@ -237,7 +240,7 @@ dikompilasi lalu panelnya terbuka lagi sendiri. Tutup jendela panel dev atau jen
 - `app/src/view.rs` mengatur jendela panel, mode ringkas, dan tray.
 - `app/src/cover.rs` menggambar lapisan di atas Chrome dan kotak pemberitahuan.
 - `app/src/produce.rs` menjalankan antrean produksi, `app/src/flow.rs` mengendalikan Google Flow, dan `app/src/page/flow.js` membaca halamannya. `app/tests-page/flow.html` tiruannya untuk tes; `PANEL_FLOW` memakai halaman tiruan itu di build uji.
-- `app/src/notify.rs` mengirim notifikasi Windows dan mendaftarkan alamat kliknya di registry pengguna (`HKCU\Software\Classes`).
+- `app/src/notify.rs` mengirim notifikasi Windows, memutar suara `app/sounds/selesai.mp3`, dan mendaftarkan alamat kliknya di registry pengguna (`HKCU\Software\Classes`).
 - `app/src/window.rs` menyembunyikan jendela Chrome lewat Win32.
 - Tauri 2 + Rust. Kendali Chrome lewat CDP di `app/src/cdp.rs`, langkah di `app/src/runner.rs`.
 - Ikon tombol: Phosphor Icons 2.1.1 gaya Fill (MIT), disimpan di `app/ui/icons` sehingga jalan tanpa internet.

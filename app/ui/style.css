@@ -546,9 +546,11 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--blue); outline-off
 #makes .empty { display: block; padding: 16px; color: var(--dim); }
 #makeNow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--blue); border-radius: 6px; background: color-mix(in srgb, var(--blue) 10%, var(--card)); }
 #makeNow.held { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--card)); }
+#makeNow.over { border-color: var(--green); background: color-mix(in srgb, var(--green) 10%, var(--card)); }
 #makeNow p { flex: 1 1 220px; margin: 0; overflow-wrap: anywhere; }
 #makeNow span { color: var(--dim); }
 #studioNote, #makeNote { flex: 1; min-width: 0; margin: 0; }
+#makeSort { flex: none; width: auto; }
 #studioBar button, #shopeeOpen { flex: none; }
 #makePane > .bar, #makePane > p, #makeNow { flex: none; }
 #presets { display: grid; gap: 6px; max-height: 220px; overflow: auto; margin-bottom: 12px; }

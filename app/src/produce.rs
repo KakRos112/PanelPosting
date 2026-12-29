@@ -6,7 +6,7 @@ use crate::flow::{self, Balance, Flow, Trouble};
 use crate::{adb, chrome, cover, log, rupa, sheet, window, App, Shared};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
@@ -226,6 +226,23 @@ impl Book {
     }
 }
 
+impl Book {
+    /// Produk berikutnya yang gambarnya bisa dibuat selagi video produk lain dikerjakan.
+    fn next_image(&self) -> Option<String> {
+        let ready = |i: &Item| i.twin.is_empty() || self.items.get(&i.twin).is_none_or(|first| !first.job.is_empty() && !matches!(first.stage, Stage::Review | Stage::Image));
+        let waiting = |i: &Item| i.stage == Stage::Queued && i.goal != Goal::Song && i.job.is_empty() && !i.clicked;
+        self.items.iter().filter(|(_, i)| waiting(i) && ready(i)).min_by_key(|(_, i)| i.order).map(|(id, _)| id.clone())
+    }
+}
+
+impl Book {
+    /// Masih ada video di antrean yang akan dibuat di akun ini, tanpa menunggu pengguna dulu.
+    fn needs_flow(&self, account: &str) -> bool {
+        let held = |i: &Item| i.job.is_empty() && self.items.get(&i.twin).is_some_and(|first| first.stage == Stage::Review);
+        self.items.values().any(|i| i.goal == Goal::Video && matches!(i.stage, Stage::Queued | Stage::Image | Stage::Flow) && !held(i) && self.flow_of(i).is_ok_and(|f| f.id == account))
+    }
+}
+
 /// Variasi dari produk yang sama, dikenali dari judulnya, dan produk yang gambarnya menjadi contoh.
 /// Contohnya produk yang sudah punya gambar, atau yang pertama ditambahkan: daftarnya dari yang terbaru.
 fn twins(list: &[(String, String, bool)]) -> BTreeMap<String, String> {
@@ -279,6 +296,11 @@ impl Item {
         (self.stage, self.goal, self.approved) = (Stage::Draft, Goal::Video, true);
     }
 
+    /// Gambarnya selesai dan memang hanya gambarnya yang diminta.
+    fn drawn(&mut self, book: &Book) {
+        if book.review { self.stage = Stage::Review } else { self.accept() }
+    }
+
     /// Lepaskan gambarnya, supaya yang berikutnya dibuat baru.
     fn drop_image(&mut self) {
         self.job.clear();
@@ -326,12 +348,39 @@ pub struct Now {
     /// Peringatan di jendela Flow sedang terpasang tetapi ditutup pengguna
     unlocked: bool,
     flow: bool,
+    /// Produk yang gambarnya disiapkan selagi video produk lain dikerjakan
+    ahead: String,
+    ahead_text: String,
+}
+
+/// Hasil satu kali antrean berjalan, untuk kabar selesainya.
+#[derive(Default)]
+struct Tally {
+    videos: usize,
+    images: usize,
+    songs: usize,
+    failed: usize,
+}
+
+impl Tally {
+    /// Judul, isi, dan apakah ada yang berhasil. `review` = gambar yang menunggu diperiksa.
+    fn summary(&self, review: usize) -> Option<(&'static str, String, bool)> {
+        let parts: Vec<String> = [(self.videos, "video jadi"), (self.images, "gambar jadi"), (self.songs, "lagu diganti"), (review, "gambar menunggu di Periksa gambar"), (self.failed, "bermasalah")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, text)| format!("{count} {text}"))
+            .collect();
+        let made = self.videos + self.images + self.songs;
+        let title = if made == 0 && review > 0 { "Gambar siap diperiksa" } else { "Produksi selesai" };
+        (!parts.is_empty()).then(|| (title, parts.join(", "), made + review > 0))
+    }
 }
 
 pub struct Studio {
     dir: PathBuf,
     book: Mutex<Book>,
     now: Mutex<Now>,
+    tally: Mutex<Tally>,
     stop: AtomicBool,
     cover: Mutex<Option<Arc<cover::Pane>>>,
     lengths: Mutex<BTreeMap<String, f64>>,
@@ -341,6 +390,8 @@ pub struct Studio {
     flow_busy: Mutex<()>,
     /// Pengguna meminta jendela Flow ditampilkan
     shown: AtomicBool,
+    /// Akun yang Chrome-nya selesai dipakai antrean dan boleh ditutup
+    spent: Mutex<BTreeSet<String>>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -361,7 +412,7 @@ impl Studio {
         for account in &mut book.flows {
             account.recheck(root);
         }
-        Studio { dir, book: Mutex::new(book), now: Default::default(), stop: AtomicBool::new(false), cover: Default::default(), lengths: Default::default(), tall: Default::default(), flow_busy: Default::default(), shown: AtomicBool::new(false) }
+        Studio { dir, book: Mutex::new(book), now: Default::default(), tally: Default::default(), stop: AtomicBool::new(false), cover: Default::default(), lengths: Default::default(), tall: Default::default(), flow_busy: Default::default(), shown: AtomicBool::new(false), spent: Default::default() }
     }
 
     pub fn book(&self) -> Book {
@@ -524,6 +575,21 @@ fn announce(handle: &AppHandle) {
     let _ = handle.emit("produce", handle.state::<App>().studio.snapshot());
 }
 
+/// Kabari bahwa antreannya habis: teks di panel, suara, dan notifikasi Windows bila panelnya tidak sedang dilihat.
+fn finished(handle: &AppHandle) {
+    let studio = &handle.state::<App>().studio;
+    let review = studio.book().items.values().filter(|i| i.stage == Stage::Review).count();
+    let Some((title, text, good)) = studio.tally.lock().unwrap().summary(review) else { return };
+    let _ = handle.emit("finished", json!({ "text": format!("{title}: {text}."), "good": good }));
+    if good {
+        crate::notify::chime(handle);
+    }
+    let seen = handle.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+    if !seen {
+        let _ = crate::notify::produced(handle, title, &text, good);
+    }
+}
+
 fn tell(handle: &AppHandle, text: &str) {
     let studio = &handle.state::<App>().studio;
     studio.now.lock().unwrap().text = text.into();
@@ -596,6 +662,7 @@ fn work(handle: AppHandle) {
     let studio = &app.studio;
     let mut failed = 0;
     let mut account = String::new();
+    *studio.tally.lock().unwrap() = Tally::default();
     let halt = loop {
         if studio.stop.load(Ordering::SeqCst) {
             break "Dihentikan.".to_string();
@@ -611,8 +678,11 @@ fn work(handle: AppHandle) {
         };
         let Some(id) = next else {
             announce(&handle);
+            finished(&handle);
+            tidy(&handle);
             return;
         };
+        let goal = studio.get(&id).goal;
         *studio.now.lock().unwrap() = Now { running: true, item: id.clone(), ..Default::default() };
         let done = make(&handle, &id);
         let used = studio.now.lock().unwrap().account.clone();
@@ -624,16 +694,28 @@ fn work(handle: AppHandle) {
         let (saved, halt) = match done {
             Ok(()) => {
                 failed = 0;
+                let mut tally = studio.tally.lock().unwrap();
+                let stage = studio.get(&id).stage;
+                match goal {
+                    // Yang menunggu diperiksa dihitung tersendiri.
+                    _ if stage == Stage::Review => {}
+                    Goal::Image => tally.images += 1,
+                    Goal::Song => tally.songs += 1,
+                    Goal::Video if stage == Stage::Done => tally.videos += 1,
+                    Goal::Video => {}
+                }
                 (Ok(()), None)
             }
             Err(Trouble::Fail(text)) => {
                 failed += 1;
                 let halt = (failed >= 2).then(|| format!("Dua produk berturut-turut gagal. {text}"));
+                studio.tally.lock().unwrap().failed += 1;
                 (set(Stage::Failed, &text), halt)
             }
             Err(Trouble::Check(text)) => {
                 failed += 1;
                 let halt = (failed >= 2).then(|| format!("Dua produk berturut-turut bermasalah. {text}"));
+                studio.tally.lock().unwrap().failed += 1;
                 (set(Stage::Check, &text), halt)
             }
             Err(Trouble::Pause(text) | Trouble::Short(text) | Trouble::Login(text)) => (set(Stage::Queued, ""), Some(text)),
@@ -646,6 +728,88 @@ fn work(handle: AppHandle) {
     };
     *studio.now.lock().unwrap() = Now { halt, account, ..Default::default() };
     announce(&handle);
+}
+
+/// Tutup Chrome Flow yang sudah tidak dipakai, setelah jeda singkat. Yang masih dibutuhkan antrean dibiarkan,
+/// begitu juga yang selama jeda itu dibuka pengguna lewat Buka Flow.
+fn tidy(handle: &AppHandle) {
+    let handle = handle.clone();
+    std::thread::spawn(move || {
+        let app = handle.state::<App>();
+        let studio = &app.studio;
+        studio.shown.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_secs(5));
+        let _held = loop {
+            if let Some(held) = studio.take_flow() {
+                break held;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        let book = studio.book();
+        let done: Vec<String> = studio.spent.lock().unwrap().iter().filter(|id| !book.needs_flow(id)).cloned().collect();
+        for id in done {
+            studio.spent.lock().unwrap().remove(&id);
+            if !studio.shown.load(Ordering::SeqCst) {
+                let _ = chrome::close(&profile(&app, &id));
+            }
+        }
+    });
+}
+
+/// Siapkan gambar produk berikutnya satu per satu sampai `done`, dengan jeda singkat di antaranya.
+/// Gambar yang sedang dibuat diselesaikan dulu. Masalah apa pun menghentikannya; antrean utama yang menanganinya.
+fn prepare(handle: &AppHandle, done: &AtomicBool) {
+    let studio = &handle.state::<App>().studio;
+    let idle = |time: u64| {
+        for _ in 0..time / 100 {
+            if done.load(Ordering::SeqCst) || studio.stop.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        true
+    };
+    while idle(5000 + crate::template::random(10001) as u64) {
+        let Some(id) = studio.book().next_image() else { continue };
+        if studio.item(&id, |i| i.stage = Stage::Image).is_err() {
+            return;
+        }
+        studio.now.lock().unwrap().ahead = id.clone();
+        let made = picture(handle, &id, true);
+        {
+            let mut now = studio.now.lock().unwrap();
+            now.ahead.clear();
+            now.ahead_text.clear();
+        }
+        let book = studio.book();
+        let good = made.is_ok();
+        let failed = matches!(made, Err(Trouble::Fail(_)));
+        let saved = studio.item(&id, |i| match made {
+            Ok(()) if i.goal == Goal::Image => i.drawn(&book),
+            Ok(()) => i.stage = if i.must_check(&book) { Stage::Review } else { Stage::Queued },
+            Err(Trouble::Fail(text)) => (i.stage, i.error) = (Stage::Failed, text),
+            Err(_) => i.stage = Stage::Queued,
+        });
+        let item = studio.get(&id);
+        {
+            let mut tally = studio.tally.lock().unwrap();
+            tally.failed += usize::from(failed);
+            tally.images += usize::from(good && item.goal == Goal::Image && item.stage != Stage::Review);
+        }
+        announce(handle);
+        if !good || saved.is_err() {
+            return;
+        }
+    }
+}
+
+/// Buat gambar satu produk di folder kerjanya.
+fn picture(handle: &AppHandle, id: &str, ahead: bool) -> std::result::Result<(), Trouble> {
+    let studio = &handle.state::<App>().studio;
+    let port = rupa::port();
+    let dir = studio.work(id);
+    std::fs::create_dir_all(&dir).map_err(|e| pause(format!("Folder kerja tidak bisa dibuat: {e}")))?;
+    draw(handle, port, id, &product(port, id)?, &studio.book(), &dir, ahead)
 }
 
 fn pause(text: String) -> Trouble {
@@ -676,7 +840,6 @@ fn make(handle: &AppHandle, id: &str) -> std::result::Result<(), Trouble> {
     let studio = &app.studio;
     let port = rupa::port();
     let product = product(port, id)?;
-    let code = product["code"].as_str().unwrap_or("").to_string();
     let book = studio.book();
     let item = studio.get(id);
     let dir = studio.work(id);
@@ -684,8 +847,8 @@ fn make(handle: &AppHandle, id: &str) -> std::result::Result<(), Trouble> {
     let raw = dir.join("flow.mp4");
     if item.goal == Goal::Image {
         studio.item(id, |i| i.stage = Stage::Image).map_err(pause)?;
-        draw(handle, port, id, &product, &book, &dir)?;
-        return studio.item(id, |i| if book.review { i.stage = Stage::Review } else { i.accept() }).map_err(pause);
+        draw(handle, port, id, &product, &book, &dir, false)?;
+        return studio.item(id, |i| i.drawn(&book)).map_err(pause);
     }
     let length = if item.goal == Goal::Song { kept(&raw) } else { duration(&book, &item) }.map_err(Trouble::Fail)?;
     // Diperiksa sebelum ada kredit yang terpakai.
@@ -695,22 +858,50 @@ fn make(handle: &AppHandle, id: &str) -> std::result::Result<(), Trouble> {
     if !fetched {
         if !studio.get(id).clicked {
             studio.item(id, |i| i.stage = Stage::Image).map_err(pause)?;
-            draw(handle, port, id, &product, &book, &dir)?;
+            draw(handle, port, id, &product, &book, &dir, false)?;
             if studio.get(id).must_check(&book) {
                 return studio.item(id, |i| i.stage = Stage::Review).map_err(pause);
             }
         }
+    }
+    // Studio menganggur selama Flow dan lagunya dikerjakan, jadi gambar berikutnya disiapkan sekalian.
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let ahead = scope.spawn(|| prepare(handle, &done));
+        // Galat tak terduga pun harus menghentikan yang menyiapkan gambar, supaya antreannya tidak menggantung.
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| finish(handle, id, &product, &book, length, &song, fetched)));
+        done.store(true, Ordering::SeqCst);
+        if !ahead.is_finished() && !studio.now.lock().unwrap().ahead.is_empty() {
+            tell(handle, "Menunggu gambar berikutnya selesai");
+        }
+        let _ = ahead.join();
+        made.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// Tahap setelah gambarnya jadi: video di Flow, lagu, lalu dipindah ke folder Siap Posting.
+fn finish(handle: &AppHandle, id: &str, product: &Value, book: &Book, length: u32, song: &Path, fetched: bool) -> std::result::Result<(), Trouble> {
+    let app = handle.state::<App>();
+    let studio = &app.studio;
+    let port = rupa::port();
+    let code = product["code"].as_str().unwrap_or("").to_string();
+    let dir = studio.work(id);
+    let raw = dir.join("flow.mp4");
+    if !fetched {
         studio.item(id, |i| i.stage = Stage::Flow).map_err(pause)?;
-        film_anywhere(handle, id, &code, &product, length, &dir, &raw)?;
+        film_anywhere(handle, id, &code, product, length, &dir, &raw)?;
     }
 
     studio.item(id, |i| i.stage = Stage::Music).map_err(pause)?;
+    if !fetched {
+        tidy(handle);
+    }
     tell(handle, "Mengganti suara dengan lagu");
     let seconds = probe(&raw).map_err(Trouble::Fail)?.min(f64::from(length));
     let ready = dir.join("jadi.tmp");
-    mix(&raw, &song, seconds, &ready, &studio.stop)?;
-    let out = deliver(&app, port, &book, &code, &ready)?;
-    studio.finish(id, &out, &song).map_err(pause)?;
+    mix(&raw, song, seconds, &ready, &studio.stop)?;
+    let out = deliver(&app, port, book, &code, &ready)?;
+    studio.finish(id, &out, song).map_err(pause)?;
     // Videonya sudah aman; caption yang gagal bisa dibuat belakangan di Rupa Studio.
     if product["caption"].as_str().unwrap_or("").trim().is_empty() {
         tell(handle, "Menulis caption");
@@ -729,9 +920,18 @@ fn product(port: u16, id: &str) -> std::result::Result<Value, Trouble> {
     list.as_array().into_iter().flatten().find(|p| p["id"] == id).cloned().ok_or_else(|| Trouble::Fail("Produknya sudah tidak ada di Rupa Studio.".into()))
 }
 
+/// `ahead`: disiapkan selagi video produk lain dikerjakan, jadi kemajuannya dicatat terpisah.
 /// Gambar dan prompt dari Rupa Studio, disimpan ke `gambar.png` dan `prompt.txt`.
-fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, book: &Book, dir: &Path) -> std::result::Result<(), Trouble> {
+fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, book: &Book, dir: &Path, ahead: bool) -> std::result::Result<(), Trouble> {
     let studio = &handle.state::<App>().studio;
+    let tell = |handle: &AppHandle, text: &str| {
+        if ahead {
+            studio.now.lock().unwrap().ahead_text = text.into();
+            announce(handle);
+        } else {
+            tell(handle, text);
+        }
+    };
     let (image, text) = (dir.join("gambar.png"), dir.join("prompt.txt"));
     if studio.get(id).job.is_empty() {
         let set = preset(book, &studio.get(id)).map_err(Trouble::Fail)?;
@@ -894,7 +1094,7 @@ fn film(handle: &AppHandle, id: &str, code: &str, product: &Value, seconds: u32,
         if let Some(held) = studio.take_flow() {
             break held;
         }
-        tell(handle, "Menunggu cek kredit selesai");
+        tell(handle, "Menunggu Flow selesai dipakai");
         rest(&studio.stop, 500)?;
     };
     let profile = profile(&app, &account.id);
@@ -929,6 +1129,15 @@ fn film(handle: &AppHandle, id: &str, code: &str, product: &Value, seconds: u32,
     }
     studio.now.lock().unwrap().flow = false;
     *studio.cover.lock().unwrap() = None;
+    {
+        // Jendela yang bermasalah dibiarkan terbuka supaya bisa dilihat pengguna.
+        let mut spent = studio.spent.lock().unwrap();
+        if matches!(done, Ok(()) | Err(Trouble::Short(_))) || spare && matches!(done, Err(Trouble::Login(_))) {
+            spent.insert(account.id.clone());
+        } else {
+            spent.remove(&account.id);
+        }
+    }
     match done {
         Err(Trouble::Pause(text)) if book.flows.len() > 1 => Err(Trouble::Pause(format!("{}: {text}", account.name))),
         Err(Trouble::Short(text)) if book.flows.len() > 1 => Err(Trouble::Short(format!("{}: {text}", account.name))),
@@ -1946,6 +2155,15 @@ pub fn produce_flow(app: Shared, id: Option<String>) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_end_of_a_run_is_summed_up() {
+        let tally = |videos, images, songs, failed| Tally { videos, images, songs, failed };
+        assert!(Tally::default().summary(0).is_none(), "tidak ada yang dikerjakan");
+        assert_eq!(tally(3, 0, 0, 1).summary(0), Some(("Produksi selesai", "3 video jadi, 1 bermasalah".to_string(), true)));
+        assert_eq!(tally(0, 0, 0, 0).summary(2), Some(("Gambar siap diperiksa", "2 gambar menunggu di Periksa gambar".to_string(), true)));
+        assert!(!tally(0, 0, 0, 1).summary(0).unwrap().2, "yang gagal semua tidak memakai suara berhasil");
+    }
+
     fn job() -> Value {
         json!({ "ratio": "9:16", "duration": 10, "ref": true, "location": false, "place": "Ikuti referensi", "light": "Soft white", "notes": "",
             "framing": { "shot": "full", "headroom": 12 }, "identity": { "strictFace": true, "maskProducts": false, "maskPose": true },
@@ -2358,6 +2576,41 @@ mod tests {
         studio.enqueue(&ids[1..2], Goal::Image, None, None, None, None, None, Some((false, BTreeMap::new()))).unwrap();
         assert!(studio.get("b").twin.is_empty() && !studio.book().same);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_next_image_is_prepared_while_a_video_is_made() {
+        let item = |stage, order, job: &str, twin: &str| Item { stage, order, job: job.into(), twin: twin.into(), ..Default::default() };
+        let mut book = Book::default();
+        let next = |b: &Book| b.next_image().unwrap_or_default();
+        book.items.insert("a".into(), item(Stage::Flow, 1, "j", ""));
+        book.items.insert("b".into(), item(Stage::Queued, 2, "", "a"));
+        book.items.insert("c".into(), item(Stage::Queued, 3, "", ""));
+        assert_eq!(next(&book), "b", "contohnya sudah bergambar walaupun videonya belum jadi");
+        book.items.insert("b".into(), item(Stage::Queued, 2, "k", "a"));
+        assert_eq!(next(&book), "c", "yang gambarnya sudah siap tidak dibuat lagi");
+        book.items.insert("c".into(), item(Stage::Review, 3, "l", ""));
+        book.items.insert("d".into(), item(Stage::Queued, 4, "", "c"));
+        assert_eq!(next(&book), "", "contohnya belum disetujui");
+        book.items.insert("e".into(), Item { goal: Goal::Song, ..item(Stage::Queued, 5, "", "") });
+        book.items.insert("f".into(), Item { clicked: true, ..item(Stage::Queued, 6, "", "") });
+        assert_eq!(next(&book), "", "ganti lagu dan video yang sudah dibayar tidak butuh gambar");
+    }
+
+    #[test]
+    fn flow_stays_open_only_while_the_queue_needs_it() {
+        let item = |stage, flow: &str| Item { stage, flow: flow.into(), ..Default::default() };
+        let mut book = Book::default();
+        book.flows = ["a", "b"].map(|id| FlowAccount { id: id.into(), ..Default::default() }).to_vec();
+        book.items.insert("1".into(), item(Stage::Music, "a"));
+        assert!(!book.needs_flow("a"), "videonya sudah diunduh");
+        book.items.insert("2".into(), item(Stage::Queued, "a"));
+        assert!(book.needs_flow("a") && !book.needs_flow("b"));
+        book.items.insert("2".into(), Item { goal: Goal::Image, ..item(Stage::Queued, "a") });
+        assert!(!book.needs_flow("a"), "gambar saja tidak memakai Flow");
+        book.items.insert("2".into(), item(Stage::Review, "a"));
+        book.items.insert("3".into(), Item { twin: "2".into(), ..item(Stage::Queued, "a") });
+        assert!(!book.needs_flow("a"), "menunggu persetujuan pengguna");
     }
 
     #[test]

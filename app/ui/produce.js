@@ -16,6 +16,8 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
   let book = { presets: [], flows: [], items: {} };
   let now = {};
   let open = false;
+  /** Kabar antrean yang baru selesai, tampil sampai ditutup atau antrean berikutnya berjalan. */
+  let over = null;
   let today = '';
   const picked = new Set();
   const arrived = new Set(); // produk yang datang selagi panel terbuka
@@ -35,8 +37,6 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     const before = now.running;
     ({ book, now } = state);
     draw();
-    const left = products.filter(kinds.check).length;
-    if (open && before && !now.running && left) notice(`${left} gambar menunggu di Periksa gambar.`, 'ok');
     // Gambar yang baru jadi belum ada di daftar yang terakhir dibaca.
     if (open && before && !now.running) refresh().catch(() => {});
   }
@@ -86,7 +86,10 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
   let kind = 'bare';
   function list() {
     const words = $('makeSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
-    return products.filter((p) => kinds[kind](p) && words.every((w) => `${p.code} ${p.title}`.toLowerCase().includes(w)));
+    const found = products.filter((p) => kinds[kind](p) && words.every((w) => `${p.code} ${p.title}`.toLowerCase().includes(w)));
+    const made = (p) => p.videos[0]?.time ?? 0;
+    const turn = $('makeSort').value === 'old' ? -1 : 1;
+    return kind === 'done' ? found.sort((a, b) => turn * (made(b) - made(a))) : found;
   }
   const free = (p) => !ACTIVE.includes(item(p.id).stage);
   /** Di Periksa gambar, yang dicentang adalah gambar yang menunggu diputuskan. */
@@ -232,7 +235,7 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     const [label, color] = it.stage === 'draft' ? (p.videos.length ? [`Sudah ada ${p.videos.length} video`, 'green'] : !p.images.length ? ['Belum ada gambar', ''] : imageOf(p) ? ['Gambar siap', 'green'] : [`Pilih dari ${p.images.length} gambar`, 'amber']) : STAGES[it.stage];
     const live = now.running && now.item === p.id;
     const own = [it.music && `lagu ${fileName(it.music)}`, book.flows.length > 1 && it.stage !== 'draft' && flowOf(p.id)?.name].filter(Boolean).join(', ');
-    const note = it.error || (live ? now.text : it.stage === 'done' ? fileName(it.out) : own);
+    const note = it.error || (live ? now.text : now.ahead === p.id ? now.ahead_text : it.stage === 'done' ? fileName(it.out) : own);
     const since = age(p);
     const isNew = arrived.has(p.id) && it.stage === 'draft' && !p.videos.length;
     const text = el('p', { className: 'note' }, ...(isNew ? [el('span', { className: 'badge blue', textContent: 'Baru' }), ' · '] : []), el('span', { className: `badge ${color}`, textContent: label }), ...(since ? [' · ', hint(el('span', { className: 'since', textContent: since[0] }), ...since)] : []), note ? ` · ${note}` : '');
@@ -273,10 +276,11 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     $('makeAccount').querySelector('b').textContent = account ? credits(account) : '';
     if (account) hint($('makeAccount'), `Akun Flow: ${withCredits(account)}`, `${checkedAt(account)} Klik untuk cek kredit, pilih akun bawaan, tambah akun, atau login.`);
     $('makeNote').textContent = `Lagu ${book.rotation?.length > 1 ? `${book.rotation.length} pilihan bergantian` : book.rotation?.length ? fileName(book.rotation[0]) : book.songs ? 'bergantian dari folder' : 'belum dipilih'} · Disimpan ke ${book.target || today}`;
+    $('makeSort').hidden = kind !== 'done';
     const rows = list();
     // Digambar ulang hanya bila isinya berubah, supaya klik dan tooltip tidak terputus tiap persen kemajuan.
     const live = $('makes').querySelector('li.running .note');
-    const key = JSON.stringify([rows, rows.map((p) => [item(p.id), age(p)?.[0]]), kind, now.running && now.item, book.preset, book.presets.length, book.flow, book.flows]);
+    const key = JSON.stringify([rows, rows.map((p) => [item(p.id), age(p)?.[0]]), kind, now.running && now.item, now.ahead, now.ahead_text, book.preset, book.presets.length, book.flow, book.flows]);
     if (key === shown) {
       if (live && !item(now.item).error) live.lastChild.textContent = ` · ${now.text}`;
       return showBar();
@@ -326,14 +330,20 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     const example = (i) => (i.twin && !i.job && !i.clicked && item(i.twin).stage === 'review' ? i.twin : '');
     const held = waiting > 0 && queued.every(example) ? products.find((p) => p.id === example(queued[0]))?.code ?? 'contohnya' : '';
     const code = products.find((p) => p.id === now.item)?.code ?? '';
-    $('makeNow').hidden = !now.running && !waiting && !now.halt;
-    $('makeNow').classList.toggle('held', !now.running);
+    if (now.running) over = null;
+    const ended = !waiting && !now.halt ? over : null;
+    $('makeNow').hidden = !now.running && !waiting && !now.halt && !ended;
+    $('makeNow').classList.toggle('held', !now.running && !ended?.good);
+    $('makeNow').classList.toggle('over', !!ended?.good);
     const stopped = now.halt || (held ? `Setujui dulu gambar ${held}. Variasi lainnya mengikuti gambar itu.` : waiting ? 'Antrean belum dilanjutkan.' : '');
-    $('makeText').textContent = now.running ? `${code} ${now.text}`.trim() : stopped;
-    $('makeLeft').textContent = waiting ? `${waiting} menunggu` : '';
+    $('makeText').textContent = now.running ? `${code} ${now.text}`.trim() : ended?.text ?? stopped;
+    const ahead = now.ahead && products.find((p) => p.id === now.ahead)?.code;
+    $('makeLeft').textContent = [ahead && `Sambil menyiapkan gambar ${ahead}`, waiting && `${waiting} menunggu`].filter(Boolean).join(' · ');
     $('makeStop').hidden = !now.running;
     $('makeResume').hidden = now.running || !waiting || (!!held && !now.halt);
-    $('makeFlow').hidden = now.running && !now.flow;
+    $('makeFlow').hidden = !!ended || (now.running && !now.flow);
+    $('makeResult').hidden = !ended?.good;
+    $('makeOver').hidden = !ended;
     $('makeLock').hidden = !now.flow || !now.unlocked;
   }
 
@@ -661,7 +671,8 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
         bare && `${bare === ids.length ? 'Gambarnya' : `${bare} produk belum punya gambar, jadi gambarnya`} dibuat dulu${$('sureCheck').checked ? ' dan menunggu di Periksa gambar. Kreditnya baru terpakai setelah disetujui.' : ', lalu langsung dibuatkan video tanpa berhenti.'}`,
         bare < ids.length && 'Gambar yang sudah ada langsung dipakai.',
         again && `${again} di antaranya sudah punya video.`,
-        'Dikerjakan satu per satu, dan hasilnya tidak diposting otomatis.',
+        ids.length > 1 && 'Gambar produk berikutnya disiapkan selagi video sebelumnya dibuat.',
+        'Hasilnya tidak diposting otomatis.',
       ].filter(Boolean).join(' ');
       const songs = await songChoices(ids.some((id) => item(id).music));
       confirm(`Buat video ${ids.length} produk?`, words(plan), 'Buat video', async (flow) => {
@@ -945,6 +956,12 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     return [name, button];
   }));
   $('makeSearch').oninput = draw;
+  $('makeSort').value = localStorage.getItem('urutanSelesai') === 'old' ? 'old' : 'new';
+  $('makeSort').onchange = () => {
+    localStorage.setItem('urutanSelesai', $('makeSort').value);
+    draw();
+    $('makes').scrollTop = 0;
+  };
   $('makeReload').onclick = () => load();
   $('makeAll').onclick = () => {
     list().filter(tickable).forEach((p) => picked.add(p.id));
@@ -958,12 +975,28 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     $('makeText').textContent = 'Menghentikan…';
     ask('produce_stop');
   };
+  $('makeResult').onclick = () => results();
+  $('makeOver').onclick = () => {
+    over = null;
+    drawNow();
+  };
   $('makeResume').onclick = () => ask('produce_start', { ids: [], goal: 'video' });
   $('makeFlow').onclick = () => ask('produce_flow', { id: null });
   $('makeLock').onclick = () => ask('produce_lock', { on: true });
 
-  /** Setelan yang dikirim lewat "Pakai di Panel" di Rupa Studio. Studio versi lama tidak punya jalur ini. */
+  /** Tampilkan yang perlu diperiksa, atau yang baru jadi. */
+  async function results() {
+    await load();
+    kind = Object.values(book.items).some((i) => i.stage === 'review') ? 'check' : 'done';
+    over = null;
+    picked.clear();
+    $('makeSort').value = 'new';
+    $('makeSearch').value = '';
+    draw();
+  }
+
   let sentErrors = '';
+  /** Setelan yang dikirim lewat "Pakai di Panel" di Rupa Studio. Studio versi lama tidak punya jalur ini. */
   async function takeSent() {
     const sent = await invoke('produce_sent').catch(() => null);
     if (!sent) return;
@@ -1004,6 +1037,11 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
   listen('produce', ({ payload }) => take(payload));
   // Peringatan di jendela Flow bisa ditutup kapan saja, di luar kabar kemajuan.
   setInterval(() => open && now.flow && ask('produce_state'), 1500);
+  listen('finished', ({ payload }) => {
+    over = payload;
+    drawNow();
+    if (!open) notice(payload.text, payload.good ? 'ok' : 'fail');
+  });
   listen('produced', () => {
     videosChanged();
     if (open) load();
@@ -1017,6 +1055,7 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
       open = on;
       shown = '';
     },
+    results,
     /** Centang produk yang dipilih di Daftar produk Studio, dan tampilkan semuanya. */
     async pick(ids) {
       await load();

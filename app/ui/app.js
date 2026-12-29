@@ -367,7 +367,11 @@ async function seeReport(time) {
 /** Notifikasi Windows yang diklik, juga saat jendelanya baru dibuka karena klik itu. */
 async function openWanted() {
   const time = await invoke('wanted');
-  if (time !== null) await seeReport(time);
+  if (time === 0) {
+    if (document.body.classList.contains('compact')) await compact(false);
+    showTab('make');
+    await produce.results();
+  } else if (time !== null) await seeReport(time);
 }
 /** Produk baru dari ekstensi Shopee, juga saat jendelanya baru dibuka karena kiriman itu. */
 async function openArrived() {

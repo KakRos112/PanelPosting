@@ -98,6 +98,8 @@
         <button id="makeFlow" data-icon="browser" aria-label="Buka Flow" data-tip="Tampilkan jendela Google Flow, misalnya untuk login atau verifikasi.">Buka Flow</button>
         <button id="makeResume" class="main" data-icon="play" aria-label="Lanjutkan" data-tip="Teruskan antrean dari tahap terakhirnya. Yang sudah dibayar di Flow tidak dibuat dua kali.">Lanjutkan</button>
         <button id="makeStop" class="danger" data-icon="stop" aria-label="Hentikan" data-tip="Hentikan antrean. Bisa dilanjutkan lagi nanti.">Hentikan</button>
+        <button id="makeResult" class="main" data-icon="eye" aria-label="Lihat hasil" data-tip="Buka Selesai, atau Periksa gambar bila ada yang menunggu disetujui.">Lihat hasil</button>
+        <button id="makeOver" class="only" data-icon="x" aria-label="Tutup kabar ini" data-tip="Tutup kabar ini."></button>
       </div>
       <div class="bar">
         <input id="makeSearch" type="search" placeholder="Cari produk" aria-label="Cari produk">
@@ -106,7 +108,7 @@
         <button id="makeReload" class="only" data-icon="arrows-clockwise" aria-label="Muat ulang" data-tip="Baca lagi daftar produk dari Rupa Studio."></button>
       </div>
       <div id="makeFilter" class="chips" role="group" aria-label="Saring produk"></div>
-      <div class="bar"><p id="makeNote" class="hint"></p><button id="shopeeOpen" data-icon="shopee" aria-label="Cari produk di Shopee" data-tip="Buka Shopee di browser bawaanmu. Kirim produknya lewat ekstensi Shopee Analyzer, nanti muncul sendiri di daftar ini.">Cari di Shopee</button></div>
+      <div class="bar"><p id="makeNote" class="hint"></p><select id="makeSort" aria-label="Urutan video selesai" hidden><option value="new">Terbaru dulu</option><option value="old">Terlama dulu</option></select><button id="shopeeOpen" data-icon="shopee" aria-label="Cari produk di Shopee" data-tip="Buka Shopee di browser bawaanmu. Kirim produknya lewat ekstensi Shopee Analyzer, nanti muncul sendiri di daftar ini.">Cari di Shopee</button></div>
       <p id="makeError" class="error" role="alert"></p>
       <div id="makeBar" class="bar" hidden>
         <strong id="makeCount"></strong>

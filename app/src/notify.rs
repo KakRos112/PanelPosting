@@ -1,4 +1,4 @@
-//! Notifikasi Windows sesudah jadwal selesai. Kliknya datang lewat alamat khusus yang didaftarkan ke exe ini,
+//! Notifikasi Windows sesudah jadwal atau produksi selesai. Kliknya datang lewat alamat khusus yang didaftarkan ke exe ini,
 //! jadi tetap berfungsi dari Notification Center, juga saat jendelanya di tray atau aplikasinya sudah ditutup.
 
 use crate::posting::{Posting, Report, Status};
@@ -7,10 +7,12 @@ use crate::App;
 use tauri::{AppHandle, Manager};
 use windows::core::{Result, HSTRING};
 use windows::Data::Xml::Dom::XmlDocument;
+use windows::Win32::Media::Multimedia::mciSendStringW;
 use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
 const ICON: &[u8] = include_bytes!("../icons/icon.png");
+const CHIME: &[u8] = include_bytes!("../sounds/selesai.mp3");
 
 /// Nama aplikasi di mata Windows, sekaligus skema alamat kliknya. Dev memakai nama sendiri.
 fn name(handle: &AppHandle) -> &str {
@@ -23,13 +25,31 @@ fn set(key: &str, value: &str, text: &str) -> Result<()> {
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &value, REG_SZ.0, Some(data.as_ptr().cast()), (data.len() * 2) as u32) }.ok()
 }
 
+/// Berkas bawaan exe yang perlu ada di disk supaya bisa dibuka Windows.
+fn placed(handle: &AppHandle, name: &str, content: &[u8]) -> std::path::PathBuf {
+    let path = handle.state::<App>().dir.join(name);
+    if std::fs::read(&path).ok().as_deref() != Some(content) {
+        let _ = std::fs::write(&path, content);
+    }
+    path
+}
+
+/// Suara produksi selesai. Diputar dari sini, bukan dari halamannya, karena jendela panel dibuang selagi di tray.
+pub fn chime(handle: &AppHandle) {
+    let path = placed(handle, "selesai.mp3", CHIME);
+    std::thread::spawn(move || {
+        let send = |command: &str| unsafe { mciSendStringW(&HSTRING::from(command), None, None) };
+        if send(&format!("open \"{}\" type mpegvideo alias selesai", path.display())) == 0 {
+            send("play selesai wait");
+            send("close selesai");
+        }
+    });
+}
+
 /// Daftarkan nama, ikon, dan alamat klik untuk pengguna Windows ini. Diulang tiap aplikasi dibuka, supaya tetap benar bila foldernya dipindah.
 pub fn register(handle: &AppHandle) {
     let name = name(handle);
-    let icon = handle.state::<App>().dir.join("notifikasi.png");
-    if std::fs::read(&icon).ok().as_deref() != Some(ICON) {
-        let _ = std::fs::write(&icon, ICON);
-    }
+    let icon = placed(handle, "notifikasi.png", ICON);
     let app = format!("AppUserModelId\\{name}");
     let _ = set(&app, "DisplayName", if tauri::is_dev() { "Panel Posting DEV" } else { "Panel Posting" });
     let _ = set(&app, "IconUri", &icon.display().to_string());
@@ -51,12 +71,24 @@ fn address(name: &str, arg: &str) -> Option<u64> {
 
 pub fn show(handle: &AppHandle, data: &Data, report: &Report) -> Result<()> {
     let Some((title, lines, fine)) = summary(data, report) else { return Ok(()) };
-    let texts: String = std::iter::once(&title).chain(&lines).map(|t| format!("<text>{}</text>", escape(t))).collect();
+    toast(handle, report.time, std::iter::once(&title).chain(&lines), fine)
+}
+
+/// Klik notifikasi produksi membuka tab Produksi; angkanya bukan waktu ringkasan posting mana pun.
+const PRODUCTION: u64 = 0;
+
+/// Produksi selesai. Yang berhasil sudah bersuara lewat `chime`.
+pub fn produced(handle: &AppHandle, title: &str, text: &str, good: bool) -> Result<()> {
+    toast(handle, PRODUCTION, [&title.to_string(), &text.to_string()], good)
+}
+
+fn toast<'a>(handle: &AppHandle, link: u64, texts: impl IntoIterator<Item = &'a String>, silent: bool) -> Result<()> {
+    let texts: String = texts.into_iter().map(|t| format!("<text>{}</text>", escape(t))).collect();
     let xml = format!(
         r#"<toast activationType="protocol" launch="{}:{}"><visual><binding template="ToastGeneric">{texts}</binding></visual><audio {}/></toast>"#,
         name(handle),
-        report.time,
-        if fine { r#"silent="true""# } else { r#"src="ms-winsoundevent:Notification.Default""# }
+        link,
+        if silent { r#"silent="true""# } else { r#"src="ms-winsoundevent:Notification.Default""# }
     );
     let doc = XmlDocument::new()?;
     doc.LoadXml(&HSTRING::from(xml))?;
