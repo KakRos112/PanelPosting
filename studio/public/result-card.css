@@ -20,7 +20,7 @@
   width: auto;
   aspect-ratio: 9 / 16;
   max-width: 58%;
-  background: #f5f4f9;
+  background: var(--p-well, #f5f4f9);
 }
 
 #resultBody[data-ratio="16:9"].has-image #canvas {
@@ -46,7 +46,7 @@
 }
 
 #openImageTab:hover {
-  background: var(--v) !important;
+  background: var(--p-fill, var(--v)) !important;
   color: white;
 }
 
@@ -89,7 +89,7 @@
   height: 90px;
   aspect-ratio: 4 / 5;
   object-fit: contain;
-  background: #f5f4f9;
+  background: var(--p-well, #f5f4f9);
 }
 
 .result-actions {
@@ -122,7 +122,7 @@
   width: 100%;
 }
 
-#redoConfirm, #promptConfirm, #panelDialog {
+#redoConfirm, #promptConfirm {
   width: min(410px, 94vw);
   padding: 24px;
 }
@@ -162,7 +162,7 @@
 }
 #historySelectedCount {
   font-size: 12px;
-  color: #746b87;
+  color: var(--p-dim, #746b87);
 }
 .history-toolbar input, .history-row input {
   width: 17px;
@@ -176,7 +176,7 @@
   color: var(--v);
 }
 #deleteHistorySelection {
-  color: #c8334a;
+  color: var(--p-red, #c8334a);
 }
 #cancelHistorySelection { margin-left: auto; }
 #historyNotice {
@@ -195,14 +195,14 @@
 }
 .history-row.selected .history-open {
   background: var(--soft);
-  border-color: #cfc0fc;
+  border-color: var(--p-accent-line, #cfc0fc);
 }
 #list .history-open img {
   width: 40px;
   height: 50px;
   object-fit: contain;
   flex: none;
-  background: #f5f4f9;
+  background: var(--p-well, #f5f4f9);
 }
 #list .history-open {
   flex: 1;
@@ -224,10 +224,10 @@
   color: white;
 }
 #approveHistoryDelete:hover {
-  background: #fff0f1 !important;
-  color: #c8334a;
+  background: var(--p-red-soft, #fff0f1) !important;
+  color: var(--p-red, #c8334a);
 }
-#historyDeleteError { color: #c8334a; }
+#historyDeleteError { color: var(--p-red, #c8334a); }
 .redo-confirm-icon {
   display: grid;
   place-items: center;
@@ -242,29 +242,7 @@
   width: 23px;
   height: 23px;
 }
-#panelForm {
-  display: block;
-  position: static;
-  height: auto;
-  max-height: none;
-  overflow: visible;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-#panelName {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
-}
-#panelDialog #panelStatus {
-  margin: 10px 0;
-}
-#panelStatus.bad {
-  color: #b3261e;
-}
-#redoConfirm p, #promptConfirm p, #panelDialog p {
+#redoConfirm p, #promptConfirm p {
   margin: 12px 0 20px;
 }
 .redo-confirm-actions {
@@ -272,11 +250,11 @@
   justify-content: flex-end;
   gap: 10px;
 }
-#redoApprove, #promptApprove, #panelSend {
-  background: var(--v);
+#redoApprove, #promptApprove {
+  background: var(--p-fill, var(--v));
   color: white;
 }
-#redoApprove:hover, #promptApprove:hover, #panelSend:hover {
+#redoApprove:hover, #promptApprove:hover {
   color: var(--v);
 }
 

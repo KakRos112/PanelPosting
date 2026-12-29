@@ -30,7 +30,7 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: hidden;
-  background: #f8f7fc;
+  background: var(--p-well, #f8f7fc);
 }
 .edit-picture img {
   width: 100%;
@@ -39,18 +39,18 @@
   min-height: 0;
 }
 #editDrop {
-  border: 1px dashed #c6b7f7;
+  border: 1px dashed var(--p-accent-line, #c6b7f7);
   cursor: pointer;
 }
 #editDrop:focus {
-  outline: 2px solid #9b79ef;
+  outline: 2px solid var(--p-accent-line, #9b79ef);
   outline-offset: 2px;
 }
 .edit-drop-actions {
   display: grid;
   gap: 8px;
   justify-items: center;
-  color: #746b87;
+  color: var(--p-dim, #746b87);
 }
 .edit-drop-actions > div {
   display: flex;
@@ -89,7 +89,7 @@
   padding: 12px;
 }
 .edit-keep legend {
-  color: #625c76;
+  color: var(--p-dim, #625c76);
   padding: 0 5px;
   font-size: 13px;
 }
@@ -116,18 +116,18 @@
   margin-top: 15px;
 }
 .edit-footer small {
-  color: #746b87;
+  color: var(--p-dim, #746b87);
 }
 #editGenerate {
   color: white;
-  background: var(--v);
+  background: var(--p-fill, var(--v));
 }
 #editGenerate:hover {
   color: var(--v);
 }
 #editError {
   margin-top: 10px;
-  color: #a52b2b;
+  color: var(--p-red, #a52b2b);
 }
 #editFlowSummary {
   font-size: 12px;
@@ -143,7 +143,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #746b87;
+  color: var(--p-dim, #746b87);
   margin-top: 10px;
   font-size: 12px;
 }

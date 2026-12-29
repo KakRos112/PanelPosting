@@ -119,6 +119,10 @@ gambar layar. Tersimpan di `data/log.jsonl` (1000 catatan terakhir); gambarnya d
 
 Tab **Studio** berisi Rupa Studio: gambar, prompt, caption, dan daftar produk Shopee. Mesinnya ada di folder `studio`, dinyalakan panel tanpa jendela, dan berhenti saat panel keluar lewat ikon di dekat jam. Bila mesinnya mati, bilah di atas tab menampilkan alasannya beserta tombol **Nyalakan Studio**. Ikon jendela di kanan tab membuka Studio di browser biasa.
 
+Produk yang dikirim ekstensi Shopee (**Tambahkan ke Rupa Studio**) memunculkan panel di tab ini dengan produknya sudah terpilih, juga saat panel sedang di tray.
+
+Warnanya mengikuti tema terang atau gelap panel. Di browser biasa, Studio memakai warnanya sendiri. Warna panel untuk Studio ada di `studio/public/panel.css`.
+
 Foto yang dikunci di Studio tersimpan per browser, jadi perlu dikunci sekali lagi di tab ini. Cara memakainya ada di `studio/README.md`.
 
 ## Isi dari Rupa Studio
@@ -136,19 +140,25 @@ Produk tetap dicari di browser biasa dan dikirim lewat ekstensi Shopee Analyzer;
 
 Foto produk dan video hasilnya bisa diklik untuk dilihat besar, dan judulnya bisa disalin. Di samping statusnya ada kapan produk ditambahkan, atau kapan videonya jadi. Tanggal bertanda "sekitar" adalah perkiraan untuk produk yang masuk sebelum waktunya dicatat. Produk juga bisa dipilih di **Daftar produk** Studio, lalu klik **Buat video**.
 
-1. Klik **Setelan**, lalu **Ambil dari Studio**. Pilih satu hasil 9:16 yang wajah, gaya, latar, dan durasinya ingin dipakai lagi. Tanpa membuat gambar dulu: klik **Pakai di Panel** di tab **Studio**. Panel pindah ke tab **Produksi**, setelannya masuk sendiri dan menjadi bawaan, kecuali antrean masih menunggu setelan bawaan yang lama.
-2. Pilih folder MP3, lalu centang lagu yang dipakai. Lagu yang dicentang dipakai bergantian; yang lain di folder itu tidak dipakai. Bila tidak ada yang dicentang, semua lagu di folder dipakai bergantian, mendahulukan yang durasinya pas. Tombol putar memperdengarkan lagunya. Lagu yang lebih pendek dari video ditolak sebelum kredit terpakai.
-3. Centang produknya, klik **Jalankan**. Jumlah kredit Flow ditampilkan dulu.
-4. Periksa gambarnya (ikon mata), lalu **Setujui**. Kredit baru terpakai setelah ini. Pemeriksaan bisa dimatikan di **Setelan**.
+1. Gaya gambarnya langsung dari riwayat Studio, tanpa disimpan dulu: riwayat 9:16 tampil saat **Buat gambar**, tinggal klik hasil yang wajah, gaya, latar, dan durasinya ingin diikuti. Pilihan terakhir sudah terpilih. Setelan lama yang pernah dikirim dengan nama tetap tampil di urutan paling depan, dan bisa dihapus lewat **Setelan**.
+2. Klik **Setelan**, pilih folder MP3, lalu centang lagu yang dipakai. Lagu yang dicentang dipakai bergantian; yang lain di folder itu tidak dipakai. Bila tidak ada yang dicentang, semua lagu di folder dipakai bergantian, mendahulukan yang durasinya pas. Tombol putar memperdengarkan lagunya. Lagu yang lebih pendek dari video ditolak sebelum kredit terpakai.
+3. Di **Belum ada gambar**, centang produknya (atau tahan dan seret mouse untuk mencentang beberapa sekaligus), lalu klik **Buat gambar**. Gambarnya dibuat satu per satu, tanpa kredit Flow dan belum perlu lagu.
+4. Di **Periksa gambar**, klik **Setujui** atau buat ulang. Bisa satu per satu atau sekaligus lewat centang. Pemeriksaan untuk **Buat gambar** bisa dimatikan di **Setelan**.
+5. Di **Siap dibuat video**, centang produknya, klik **Buat video**, lalu pilih akun Flow dan lagunya. Jumlah kredit ditampilkan dulu.
+6. Di **Selesai**, **Ganti lagu** memasang lagu lain ke video asli dari Flow tanpa kredit. Hasilnya file baru, misalnya `P007-2.mp4`, dan video lamanya tidak dihapus. Hanya untuk video yang dibuat dari tab ini dan video aslinya masih ada di `data/produksi/kerja`.
+
+**Langsung sampai video** di **Belum ada gambar** mengerjakan semuanya sekali jalan: gambar, video, lalu lagu, tanpa berhenti. Centang **Periksa gambarnya dulu sebelum dibuat video** di dialognya bila gambarnya ingin disetujui dulu; kredit baru terpakai setelah itu. Pilihan terakhir diingat.
+
+Gambar 9:16 yang sudah dibuat di Studio untuk produk itu langsung dipakai, jadi produknya masuk ke **Siap dibuat video**. Bila gambarnya lebih dari satu, pilih dulu yang mana. **Buat gambar** selalu membuat gambar baru, kecuali untuk meneruskan yang gambarnya sudah jadi tetapi promptnya gagal.
 
 - Produk dikerjakan satu per satu. Yang gagal dilewati beserta alasannya; dua kegagalan berturut-turut, login, verifikasi, kuota, atau harga yang tidak biasa menahan antrean sampai **Lanjutkan** diklik.
 - Setelan Flow selalu Video, Frame dengan satu gambar awal, 9:16, Omni 1.2 Flash, 720p, x1. Tiap produk memakai project baru.
 - Tombol pembuatan di Flow hanya ditekan sekali per produk. Panel yang tertutup di tengah jalan mengambil videonya dari project yang sama. Bila hasilnya tidak jelas, statusnya **Perlu dicek di Flow** dan tidak diulang sendiri: **Cek lagi** membuka project yang sama tanpa kredit baru, **Buat ulang** memakai kredit lagi.
 - Selama bekerja, jendela Flow ditutup peringatan supaya tidak terklik. **Tutup peringatan** membukanya tanpa menghentikan proses, dan **Kunci lagi** di panel memasangnya kembali.
 - **Sembunyikan jendela Flow** di **Setelan** membuat Chrome bekerja di luar layar. Ini jendela biasa yang dipindah, bukan mode headless, supaya Google tidak menganggapnya robot. Jendelanya muncul sendiri bila perlu login atau verifikasi.
-- Tombol bernama akun di sebelah **Setelan** berisi daftar akun Flow: pilih bawaannya, tambah akun, buka jendelanya untuk login, ganti nama, atau hapus. Akun untuk satu kali jalan dipilih saat mengklik **Jalankan**, dan untuk satu produk lewat ikon pensil. Video yang sudah dibayar selalu diambil dari akun yang membuatnya.
-- Sisa kredit tampil di sebelah nama akun Flow. Antrean mengeceknya sebelum dan sesudah tiap video, dan berhenti sebelum tombol pembuatan ditekan bila kreditnya kurang. **Cek kredit** di daftar akun membacanya kapan saja lewat tab sementara, tanpa memakai kredit.
-- **Pindah ke akun lain bila kreditnya habis**, di dialog **Jalankan** dan di **Setelan**, melanjutkan video yang belum dibayar di akun Flow lain yang kreditnya cukup. Akun yang belum login dilewati. Antrean baru berhenti bila tidak ada akun yang siap.
+- Tombol bernama akun di sebelah **Setelan** berisi daftar akun Flow: pilih bawaannya, tambah akun, buka jendelanya untuk login, ganti nama, atau hapus. Akun untuk satu kali jalan dipilih saat mengklik **Buat video**, dan untuk satu produk lewat ikon pensil. Video yang sudah dibayar selalu diambil dari akun yang membuatnya.
+- Sisa kredit tampil di sebelah nama akun Flow. Antrean mengeceknya sebelum dan sesudah tiap video, dan berhenti sebelum tombol pembuatan ditekan bila kreditnya kurang. **Cek kredit** di daftar akun membacanya kapan saja lewat tab sementara, tanpa memakai kredit. Akun yang belum login di panel ini ditandai **belum login**, bukan dengan angka kredit lama: klik **Buka jendelanya** untuk login, lalu **Cek kredit**.
+- **Pindah ke akun lain bila kreditnya habis**, di dialog **Buat video** dan di **Setelan**, melanjutkan video yang belum dibayar di akun Flow lain yang kreditnya cukup. Akun yang belum login dilewati. Antrean baru berhenti bila tidak ada akun yang siap.
 - Login cukup sekali per akun. Datanya di `data/chrome/flow` dan `data/chrome/flow-<id>`, antrean dan salinan setelannya di `data/produksi`.
 - Posting terjadwal tetap berjalan selama produksi.
 

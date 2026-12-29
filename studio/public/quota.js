@@ -82,7 +82,7 @@
         color(main.remaining) +
         " " +
         main.remaining +
-        "%, #e6e5ee 0)"
+        "%, var(--p-track, #e6e5ee) 0)"
       : "";
     $("quotaTip").textContent = tips.join("\n") || "Batas belum tersedia";
     lastChecked = data.checked;

@@ -369,6 +369,12 @@ async function openWanted() {
   const time = await invoke('wanted');
   if (time !== null) await seeReport(time);
 }
+/** Produk baru dari ekstensi Shopee, juga saat jendelanya baru dibuka karena kiriman itu. */
+async function openArrived() {
+  if (!(await invoke('arrived'))) return;
+  if (document.body.classList.contains('compact')) await compact(false);
+  showTab('studio');
+}
 function dropEnded(id) {
   ended = ended.filter((p) => p.id !== id);
   showJobs();
@@ -2150,7 +2156,7 @@ function panelPosts() {
 const TABS = { content: ['tabContent', 'contentPane'], studio: ['tabStudio', 'studioPane'], make: ['tabMake', 'makePane'], posts: ['tabPosts', 'postsPane'], screen: ['tabScreen', 'screenPane'] };
 let tab = 'content';
 const studio = createStudio({ icon, hint, notice, presetSent: () => showTab('make'), makeVideos: (ids) => { showTab('make'); produce.pick(ids); }, posts: panelPosts });
-const produce = createProduce({ el, icon, hint, notice, submit, menu, studio, copier, thumb, openFilm, closeOutside, videosChanged: async () => { await loadVideos(); await sync(); } });
+const produce = createProduce({ el, icon, hint, notice, submit, menu, dragPick, studio, copier, thumb, openFilm, closeOutside, videosChanged: async () => { await loadVideos(); await sync(); } });
 function showTab(name) {
   tab = name;
   studio.show(name);
@@ -3856,6 +3862,8 @@ showPosts();
 showJobs();
 await listen('wanted', openWanted);
 await openWanted();
+await listen('arrived', openArrived);
+await openArrived();
 showSample();
 refresh();
 if (attached) {

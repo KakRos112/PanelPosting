@@ -11,7 +11,7 @@
 }
 .ai-card {
   padding: 22px;
-  background: white;
+  background: var(--p-card, white);
   border: 1px solid var(--line);
   border-radius: 17px;
   min-width: 0;
@@ -49,7 +49,7 @@
 #aiMessage,
 #aiSettings small {
   display: block;
-  color: #706c82;
+  color: var(--p-dim, #706c82);
   font-size: 13px;
   line-height: 1.5;
   font-weight: 400;
@@ -94,14 +94,14 @@
   flex: none;
   width: 34px;
   height: 20px;
-  background: #dedcea;
+  background: var(--p-track, #dedcea);
   border: none;
   border-radius: 16px;
   padding: 3px;
   cursor: pointer;
 }
 #aiOptions input:checked {
-  background: var(--v);
+  background: var(--p-fill, var(--v));
 }
 #aiOptions input:before {
   content: "";
@@ -109,13 +109,13 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: white;
+  background: var(--p-card, white);
 }
 #aiOptions input:checked:before {
   transform: translateX(14px);
 }
 #aiSave {
-  background: var(--v);
+  background: var(--p-fill, var(--v));
   color: white;
 }
 #aiSave:hover {
@@ -140,7 +140,7 @@
 .ai-scroll th {
   position: sticky;
   top: 0;
-  background: #f8f7fc;
+  background: var(--p-well, #f8f7fc);
 }
 @media (max-width: 1100px) {
   #pages {

@@ -20,6 +20,8 @@ pub struct Preset {
     pub id: String,
     pub name: String,
     pub duration: u32,
+    /// Hasil di riwayat Rupa Studio yang diikuti; kosong untuk kiriman "Pakai di Panel"
+    source: String,
     fields: BTreeMap<String, String>,
     images: Vec<String>,
 }
@@ -39,6 +41,29 @@ pub struct FlowAccount {
     reset: String,
     /// Kapan terakhir dicek, milidetik
     checked: u64,
+    /// Terakhir dibuka ternyata belum login di Chrome panel ini
+    signed_out: bool,
+}
+
+impl FlowAccount {
+    /// Kredit hanya berarti selama akunnya login di panel ini.
+    fn sign_out(&mut self) {
+        (self.credits, self.checked, self.signed_out) = (None, 0, true);
+        self.reset.clear();
+    }
+
+    /// Kredit yang dibaca sebelum folder Chrome-nya dibuat berasal dari tempat lain, misalnya data panel yang disalin tanpa loginnya.
+    fn recheck(&mut self, root: &Path) {
+        let made = std::fs::metadata(profile_in(root, &self.id)).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        match made {
+            None => self.sign_out(),
+            Some(made) if self.credits.is_some() && made.as_millis() as u64 > self.checked => {
+                (self.credits, self.checked) = (None, 0);
+                self.reset.clear();
+            }
+            Some(_) => {}
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
@@ -58,10 +83,24 @@ pub enum Stage {
     Check,
 }
 
+/// Sampai mana produk ini dikerjakan.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Goal {
+    /// Sampai video jadi; gambar yang sudah ada dipakai lagi
+    #[default]
+    Video,
+    /// Gambar baru saja, tanpa kredit Flow
+    Image,
+    /// Pasang lagu lain ke video Flow yang tersimpan, tanpa kredit
+    Song,
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Item {
     pub stage: Stage,
+    goal: Goal,
     /// Kosong berarti setelan bawaan
     pub preset: String,
     /// Lokasi MP3; kosong berarti bergantian sesuai setelan
@@ -73,7 +112,13 @@ pub struct Item {
     /// Setelan yang dipakai membuat gambarnya; durasi videonya mengikuti ini
     used: String,
     job: String,
+    /// Nomor gambar di hasil itu
+    pick: usize,
+    /// Durasi video untuk gambar ini; nol berarti mengikuti setelannya
+    seconds: u32,
     approved: bool,
+    /// Gambarnya diperiksa dulu sebelum dibuatkan video; kosong berarti mengikuti `Book::review`
+    check: Option<bool>,
     /// Tombol pembuatan di Flow sudah ditekan. Selama masih benar, tidak pernah ditekan lagi.
     pub clicked: bool,
     project: String,
@@ -100,6 +145,8 @@ pub struct Book {
     /// Subfolder tujuan; kosong berarti tanggal hari ini
     pub target: String,
     pub review: bool,
+    /// Pilihan terakhir di **Langsung sampai video**: berhenti dulu untuk memeriksa gambarnya
+    pub check: bool,
     /// Jendela Flow disembunyikan selama bekerja
     pub hidden: bool,
     /// Pindah ke akun Flow lain bila kreditnya kurang
@@ -112,7 +159,7 @@ pub struct Book {
 
 impl Default for Book {
     fn default() -> Self {
-        Book { presets: Vec::new(), preset: String::new(), songs: String::new(), rotation: Vec::new(), last_song: String::new(), music: String::new(), target: String::new(), review: true, hidden: false, switch: false, flows: Vec::new(), flow: String::new(), items: BTreeMap::new() }
+        Book { presets: Vec::new(), preset: String::new(), songs: String::new(), rotation: Vec::new(), last_song: String::new(), music: String::new(), target: String::new(), review: true, check: false, hidden: false, switch: false, flows: Vec::new(), flow: String::new(), items: BTreeMap::new() }
     }
 }
 
@@ -167,6 +214,7 @@ impl Book {
         list.sort_by_key(|f| match f.credits {
             Some(left) if left < cost && now.saturating_sub(f.checked) < RECENT => 3,
             _ if f.id == own.id => 0,
+            _ if f.signed_out => 3,
             Some(left) if left >= cost => 1,
             _ => 2,
         });
@@ -177,7 +225,50 @@ impl Book {
 impl Item {
     /// Videonya sudah dibayar dan belum diambil, jadi akunnya tidak boleh berganti.
     fn bound(&self) -> bool {
-        self.clicked && self.stage != Stage::Done
+        self.clicked && self.stage != Stage::Done && self.goal != Goal::Song
+    }
+
+    /// Berhenti setelah gambarnya jadi, sebelum ada kredit yang terpakai.
+    fn must_check(&self, book: &Book) -> bool {
+        !self.approved && self.check.unwrap_or(book.review)
+    }
+
+    /// Gambarnya disetujui dan menunggu dibuatkan video.
+    fn accept(&mut self) {
+        (self.stage, self.goal, self.approved) = (Stage::Draft, Goal::Video, true);
+    }
+
+    /// Lepaskan gambarnya, supaya yang berikutnya dibuat baru.
+    fn drop_image(&mut self) {
+        self.job.clear();
+        self.used.clear();
+        (self.pick, self.seconds, self.approved) = (0, 0, false);
+    }
+
+    /// Buat gambarnya mengikuti gaya ini. Gambar yang sudah dipilih untuk video tidak berubah.
+    fn restyle(&mut self, style: &str) {
+        if self.goal == Goal::Image && self.used != style {
+            self.drop_image();
+        }
+        if self.job.is_empty() {
+            self.preset = style.into();
+        }
+    }
+
+    /// Keadaan produk ini saat mulai dikerjakan sampai `goal`.
+    fn toward(&self, goal: Goal) -> Item {
+        let mut next = self.clone();
+        // Videonya sudah selesai, jadi yang berikutnya video baru dengan gambar yang sama.
+        if goal == Goal::Video && (self.stage == Stage::Done || self.goal == Goal::Song) {
+            next = Item { used: self.used.clone(), job: self.job.clone(), pick: self.pick, seconds: self.seconds, approved: true, ..fresh(self) };
+        }
+        // Gambar yang sudah jadi tetapi promptnya gagal cukup diteruskan, tidak dibuat ulang.
+        let halfway = self.stage == Stage::Failed && self.goal == Goal::Image && !self.job.is_empty();
+        if goal == Goal::Image && !halfway {
+            next = Item { flow: self.flow.clone(), ..fresh(self) };
+        }
+        next.goal = goal;
+        next
     }
 }
 
@@ -203,6 +294,8 @@ pub struct Studio {
     stop: AtomicBool,
     cover: Mutex<Option<Arc<cover::Pane>>>,
     lengths: Mutex<BTreeMap<String, f64>>,
+    /// Hasil Rupa Studio yang sudah diperiksa, dan apakah ukurannya 9:16
+    tall: Mutex<BTreeMap<String, bool>>,
     /// Dipegang selama Flow dipakai, supaya cek kredit dan antrean tidak berebut Chrome yang sama
     flow_busy: Mutex<()>,
     /// Pengguna meminta jendela Flow ditampilkan
@@ -212,8 +305,8 @@ pub struct Studio {
 type Result<T> = std::result::Result<T, String>;
 
 impl Studio {
-    pub fn open(dir: &Path) -> Self {
-        let dir = dir.join("produksi");
+    pub fn open(root: &Path) -> Self {
+        let dir = root.join("produksi");
         let mut book: Book = std::fs::read(dir.join("produksi.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         // Aplikasi tertutup di tengah jalan: tunggu pengguna melanjutkan.
         for item in book.items.values_mut().filter(|i| matches!(i.stage, Stage::Image | Stage::Flow | Stage::Music)) {
@@ -224,7 +317,10 @@ impl Studio {
             book.rotation.push(old);
         }
         book.settle_flows();
-        Studio { dir, book: Mutex::new(book), now: Default::default(), stop: AtomicBool::new(false), cover: Default::default(), lengths: Default::default(), flow_busy: Default::default(), shown: AtomicBool::new(false) }
+        for account in &mut book.flows {
+            account.recheck(root);
+        }
+        Studio { dir, book: Mutex::new(book), now: Default::default(), stop: AtomicBool::new(false), cover: Default::default(), lengths: Default::default(), tall: Default::default(), flow_busy: Default::default(), shown: AtomicBool::new(false) }
     }
 
     pub fn book(&self) -> Book {
@@ -269,7 +365,16 @@ impl Studio {
     fn note_credits(&self, account: &str, found: &Balance) -> Result<()> {
         self.change(|b| {
             if let Some(flow) = b.flows.iter_mut().find(|f| f.id == account) {
-                (flow.credits, flow.reset, flow.checked) = (Some(found.left), found.reset.clone(), log::now());
+                (flow.credits, flow.reset, flow.checked, flow.signed_out) = (Some(found.left), found.reset.clone(), log::now(), false);
+            }
+            Ok(())
+        })
+    }
+
+    fn note_signed_out(&self, account: &str) -> Result<()> {
+        self.change(|b| {
+            if let Some(flow) = b.flows.iter_mut().find(|f| f.id == account) {
+                flow.sign_out();
             }
             Ok(())
         })
@@ -319,26 +424,36 @@ impl Studio {
                 return Err("Lagu yang dicentang di Setelan tidak ditemukan lagi.".into());
             }
             list.retain(|p| self.length(p).is_ok_and(|t| fits(t, seconds)));
+            skip_current(&mut list, item);
             return next_song(list, &book.last_song).ok_or_else(|| format!("Lagu yang dicentang di Setelan lebih pendek dari videonya ({seconds} detik)."));
         }
         // Yang durasinya paling dekat dengan video didahulukan, supaya lagunya tidak terpotong.
         let fitting: Vec<_> = self.songs(&book.songs).into_iter().filter(|(_, t)| fits(*t, seconds)).collect();
         let exact: Vec<_> = fitting.iter().filter(|(_, t)| *t <= f64::from(seconds) + 1.0).cloned().collect();
         let list = if exact.is_empty() { fitting } else { exact };
-        next_song(list.into_iter().map(|(p, _)| p).collect(), &book.last_song).ok_or_else(|| format!("Belum ada MP3 sepanjang {seconds} detik. Pilih folder lagunya di Setelan."))
+        let mut list = list.into_iter().map(|(p, _)| p).collect();
+        skip_current(&mut list, item);
+        next_song(list, &book.last_song).ok_or_else(|| format!("Belum ada MP3 sepanjang {seconds} detik. Pilih folder lagunya di Setelan."))
     }
 
     /// Video sudah jadi dengan lagu ini. Lagu khusus satu produk tidak menggeser giliran.
     fn finish(&self, id: &str, out: &Path, song: &Path) -> Result<()> {
         self.change(|b| {
             let item = b.items.entry(id.into()).or_default();
-            (item.stage, item.error) = (Stage::Done, String::new());
+            (item.stage, item.goal, item.error) = (Stage::Done, Goal::Video, String::new());
             (item.out, item.song) = (out.display().to_string(), song.display().to_string());
             if item.music.is_empty() {
                 b.last_song = song.display().to_string();
             }
             Ok(())
         })
+    }
+}
+
+/// Saat mengganti lagu, lagu yang sedang terpasang dilewati selama ada yang lain.
+fn skip_current(list: &mut Vec<PathBuf>, item: &Item) {
+    if item.goal == Goal::Song && list.iter().any(|p| p.as_path() != Path::new(&item.song)) {
+        list.retain(|p| p.as_path() != Path::new(&item.song));
     }
 }
 
@@ -357,6 +472,11 @@ fn preset<'a>(book: &'a Book, item: &Item) -> Result<&'a Preset> {
     // Setelah gambarnya jadi, durasinya mengikuti setelan yang dipakai saat itu.
     let id = [&item.used, &item.preset, &book.preset].into_iter().find(|i| !i.is_empty()).ok_or("Pilih setelan gambar dulu.")?;
     book.presets.iter().find(|p| &p.id == id).ok_or_else(|| "Setelan gambarnya sudah dihapus. Pilih yang lain.".into())
+}
+
+/// Durasi video satu produk.
+fn duration(book: &Book, item: &Item) -> Result<u32> {
+    if item.seconds > 0 { Ok(item.seconds) } else { preset(book, item).map(|p| p.duration) }
 }
 
 fn announce(handle: &AppHandle) {
@@ -501,6 +621,14 @@ fn rest(stop: &AtomicBool, time: u64) -> std::result::Result<(), Trouble> {
     Ok(())
 }
 
+/// Durasi video Flow yang tersimpan, dalam detik penuh.
+fn kept(raw: &Path) -> Result<u32> {
+    if !raw.is_file() {
+        return Err("Video asli dari Flow sudah tidak tersimpan, jadi lagunya tidak bisa diganti.".into());
+    }
+    probe(raw).map(|t| t.round() as u32)
+}
+
 /// Lanjutkan satu produk dari tahap terakhirnya.
 fn make(handle: &AppHandle, id: &str) -> std::result::Result<(), Trouble> {
     let app = handle.state::<App>();
@@ -509,29 +637,35 @@ fn make(handle: &AppHandle, id: &str) -> std::result::Result<(), Trouble> {
     let product = product(port, id)?;
     let code = product["code"].as_str().unwrap_or("").to_string();
     let book = studio.book();
-    let set = preset(&book, &studio.get(id)).map_err(Trouble::Fail)?.clone();
-    // Diperiksa sebelum ada kredit yang terpakai.
-    let song = studio.song(&book, &studio.get(id), set.duration).map_err(Trouble::Fail)?;
+    let item = studio.get(id);
     let dir = studio.work(id);
     std::fs::create_dir_all(&dir).map_err(|e| pause(format!("Folder kerja tidak bisa dibuat: {e}")))?;
     let raw = dir.join("flow.mp4");
-    let fetched = studio.get(id).clicked && raw.is_file();
+    if item.goal == Goal::Image {
+        studio.item(id, |i| i.stage = Stage::Image).map_err(pause)?;
+        draw(handle, port, id, &product, &book, &dir)?;
+        return studio.item(id, |i| if book.review { i.stage = Stage::Review } else { i.accept() }).map_err(pause);
+    }
+    let length = if item.goal == Goal::Song { kept(&raw) } else { duration(&book, &item) }.map_err(Trouble::Fail)?;
+    // Diperiksa sebelum ada kredit yang terpakai.
+    let song = studio.song(&book, &item, length).map_err(Trouble::Fail)?;
+    let fetched = item.goal == Goal::Song || item.clicked && raw.is_file();
 
     if !fetched {
         if !studio.get(id).clicked {
             studio.item(id, |i| i.stage = Stage::Image).map_err(pause)?;
-            draw(handle, port, id, &product, &set, &dir)?;
-            if book.review && !studio.get(id).approved {
+            draw(handle, port, id, &product, &book, &dir)?;
+            if studio.get(id).must_check(&book) {
                 return studio.item(id, |i| i.stage = Stage::Review).map_err(pause);
             }
         }
         studio.item(id, |i| i.stage = Stage::Flow).map_err(pause)?;
-        film_anywhere(handle, id, &code, &product, set.duration, &dir, &raw)?;
+        film_anywhere(handle, id, &code, &product, length, &dir, &raw)?;
     }
 
     studio.item(id, |i| i.stage = Stage::Music).map_err(pause)?;
     tell(handle, "Mengganti suara dengan lagu");
-    let seconds = probe(&raw).map_err(Trouble::Fail)?.min(f64::from(set.duration));
+    let seconds = probe(&raw).map_err(Trouble::Fail)?.min(f64::from(length));
     let ready = dir.join("jadi.tmp");
     mix(&raw, &song, seconds, &ready, &studio.stop)?;
     let out = deliver(&app, port, &book, &code, &ready)?;
@@ -555,10 +689,11 @@ fn product(port: u16, id: &str) -> std::result::Result<Value, Trouble> {
 }
 
 /// Gambar dan prompt dari Rupa Studio, disimpan ke `gambar.png` dan `prompt.txt`.
-fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, set: &Preset, dir: &Path) -> std::result::Result<(), Trouble> {
+fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, book: &Book, dir: &Path) -> std::result::Result<(), Trouble> {
     let studio = &handle.state::<App>().studio;
     let (image, text) = (dir.join("gambar.png"), dir.join("prompt.txt"));
     if studio.get(id).job.is_empty() {
+        let set = preset(book, &studio.get(id)).map_err(Trouble::Fail)?;
         let mut form = Vec::new();
         for i in 0..product["count"].as_u64().unwrap_or(0).min(5) {
             form.push(rupa::bytes(port, &format!("/api/shopee/{id}/{i}")).map_err(|e| if e == rupa::OFF { pause(e) } else { Trouble::Fail(format!("Foto produk tidak terbaca: {e}")) })?);
@@ -585,10 +720,10 @@ fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, set: &Preset, 
                 }
             }
         };
-        studio.item(id, |i| (i.job, i.used, i.approved) = (job, set.id.clone(), false)).map_err(pause)?;
+        studio.item(id, |i| (i.job, i.used, i.pick, i.seconds, i.approved) = (job, set.id.clone(), 0, set.duration, false)).map_err(pause)?;
     }
-    let job = studio.get(id).job;
-    let forget = || studio.item(id, |i| (i.job, i.used) = Default::default()).map_err(pause);
+    let Item { job, pick, .. } = studio.get(id);
+    let forget = || studio.item(id, Item::drop_image).map_err(pause);
     let mut asked = false;
     loop {
         let now = rupa::get(port, &format!("/api/job/{job}")).map_err(pause)?;
@@ -605,7 +740,7 @@ fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, set: &Preset, 
             }
             continue;
         }
-        let item = &now["items"][0];
+        let item = &now["items"][pick];
         let prompt = item["prompt"].as_str().unwrap_or("");
         let error = now["error"].as_str().unwrap_or("");
         if let (Some(url), false) = (item["url"].as_str(), prompt.is_empty()) {
@@ -614,7 +749,7 @@ fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, set: &Preset, 
         }
         // Gambarnya sudah ada tetapi promptnya belum: cukup minta promptnya, sekali.
         if item["url"].is_string() && !asked {
-            asked = rupa::post(port, &format!("/api/{job}/flow/0"), "application/json", b"{}").map_err(pause)?.is_some();
+            asked = rupa::post(port, &format!("/api/{job}/flow/{pick}"), "application/json", b"{}").map_err(pause)?.is_some();
             rest(&studio.stop, 1500)?;
             continue;
         }
@@ -705,6 +840,9 @@ fn film(handle: &AppHandle, id: &str, code: &str, product: &Value, seconds: u32,
         if let Some(shot) = flow.shot() {
             let _ = std::fs::write(dir.join("gagal.jpg"), shot);
         }
+    }
+    if flow.signed_out {
+        let _ = studio.note_signed_out(&account.id);
     }
     if flow.needs_user && !spare {
         let _ = window::place(port, false);
@@ -801,7 +939,11 @@ fn today() -> String {
 }
 
 fn profile(app: &App, account: &str) -> PathBuf {
-    app.dir.join("chrome").join(if account == FIRST { "flow".into() } else { format!("flow-{account}") })
+    profile_in(&app.dir, account)
+}
+
+fn profile_in(root: &Path, account: &str) -> PathBuf {
+    root.join("chrome").join(if account == FIRST { "flow".into() } else { format!("flow-{account}") })
 }
 
 // ---------- Perintah untuk tampilan ----------
@@ -821,8 +963,28 @@ fn films(product: &Value) -> Vec<(String, u64)> {
     list
 }
 
+/// Hasil dan nomor gambarnya dari alamat seperti `/media/<id>/result-0.png`.
+fn result_of(url: &str) -> Option<(&str, usize)> {
+    let (job, name) = url.strip_prefix("/media/")?.split_once('/')?;
+    Some((safe(job).ok()?, name.strip_prefix("result-")?.strip_suffix(".png")?.parse().ok()?))
+}
+
+impl Studio {
+    /// Gambar 9:16 satu produk di Rupa Studio, terbaru lebih dulu. Ukuran lain tidak bisa dijadikan video.
+    fn pictures(&self, port: u16, product: &Value) -> Vec<Value> {
+        product["results"].as_array().into_iter().flatten().filter_map(|u| result_of(u.as_str()?)).filter(|(job, _)| {
+            if let Some(known) = self.tall.lock().unwrap().get(*job) {
+                return *known;
+            }
+            let Some(ratio) = rupa::get(port, &format!("/api/job/{job}")).ok().and_then(|j| Some(j["ratio"].as_str()? == "9:16")) else { return false };
+            self.tall.lock().unwrap().insert(job.to_string(), ratio);
+            ratio
+        }).map(|(job, index)| json!({ "job": job, "index": index })).collect()
+    }
+}
+
 #[tauri::command(async)]
-pub fn produce_products(handle: AppHandle) -> Result<Vec<Value>> {
+pub fn produce_products(handle: AppHandle, app: Shared) -> Result<Vec<Value>> {
     let scope = handle.asset_protocol_scope();
     let list = rupa::get(rupa::port(), "/api/shopee/products")?;
     let films = |p: &Value| {
@@ -837,7 +999,8 @@ pub fn produce_products(handle: AppHandle) -> Result<Vec<Value>> {
     };
     let keep = |p: &Value| {
         let filled = |k: &str| p[k].as_str().is_some_and(|t| !t.trim().is_empty());
-        json!({ "id": p["id"], "code": p["code"], "title": p["title"], "photos": p["count"], "link": filled("affiliate"), "caption": filled("caption"), "created": p["created"], "about": p["about"] == json!(1), "videos": films(p) })
+        json!({ "id": p["id"], "code": p["code"], "title": p["title"], "photos": p["count"], "link": filled("affiliate"), "caption": filled("caption"), "created": p["created"], "about": p["about"] == json!(1), "videos": films(p),
+            "images": app.studio.pictures(rupa::port(), p), "raw": p["id"].as_str().is_some_and(|id| app.studio.work(id).join("flow.mp4").is_file()) })
     };
     Ok(list.as_array().ok_or("Data Rupa Studio tidak dikenali.")?.iter().map(keep).collect())
 }
@@ -858,7 +1021,8 @@ pub fn produce_photo(id: String, index: u32) -> Result<String> {
     rupa::bytes(rupa::port(), &format!("/api/shopee/{}/{index}", safe(&id)?)).map(|b| data_url(&b))
 }
 
-/// Gambar kecil. `kind`: produk, setelan, riwayat (hasil di Studio), atau hasil (gambar utuh yang akan diperiksa).
+/// Gambar kecil. `kind`: produk, setelan, riwayat (hasil di Studio), gambar (satu gambar, `<hasil>-<nomor>`),
+/// besar (gambar yang sama, cukup besar untuk diperiksa), atau hasil (gambar utuh yang akan diperiksa).
 #[tauri::command(async)]
 pub fn produce_image(app: Shared, kind: String, id: String) -> Result<String> {
     let (id, port, studio) = (safe(&id)?, rupa::port(), &app.studio);
@@ -871,6 +1035,10 @@ pub fn produce_image(app: Shared, kind: String, id: String) -> Result<String> {
     }
     let bytes = match kind.as_str() {
         "produk" => rupa::bytes(port, &format!("/api/shopee/{id}/0"))?,
+        "gambar" | "besar" => {
+            let (job, index) = id.rsplit_once('-').ok_or("Gambar tidak dikenal.")?;
+            rupa::bytes(port, &format!("/media/{job}/result-{index}.png"))?
+        }
         "riwayat" => rupa::bytes(port, &format!("/media/{id}/result-0.png"))?,
         "setelan" => std::fs::read(studio.dir.join("setelan").join(id).join("contoh.png")).map_err(|e| e.to_string())?,
         _ => return Err("Gambar tidak dikenal.".into()),
@@ -878,7 +1046,7 @@ pub fn produce_image(app: Shared, kind: String, id: String) -> Result<String> {
     std::fs::create_dir_all(studio.dir.join("kecil")).map_err(|e| e.to_string())?;
     let source = small.with_extension(format!("{}.src", uuid::Uuid::new_v4()));
     std::fs::write(&source, &bytes).map_err(|e| e.to_string())?;
-    let made = tool("ffmpeg", &["-y", "-v", "error", "-i"]).arg(&source).args(["-vf", "scale=-2:320", "-frames:v", "1"]).arg(&small).output();
+    let made = tool("ffmpeg", &["-y", "-v", "error", "-i"]).arg(&source).args(["-vf", if kind == "besar" { "scale=-2:1280" } else { "scale=-2:320" }, "-q:v", "3", "-frames:v", "1"]).arg(&small).output();
     let _ = std::fs::remove_file(&source);
     match made {
         Ok(out) if out.status.success() => std::fs::read(&small).map(|b| data_url(&b)).map_err(|e| e.to_string()),
@@ -888,9 +1056,44 @@ pub fn produce_image(app: Shared, kind: String, id: String) -> Result<String> {
 
 /// Hasil di Rupa Studio yang bisa dijadikan setelan: 9:16 dan bukan hasil edit.
 #[tauri::command(async)]
-pub fn produce_history() -> Result<Vec<Value>> {
+pub fn produce_history(app: Shared) -> Result<Vec<Value>> {
     let status = rupa::get(rupa::port(), "/api/status")?;
-    Ok(status["history"].as_array().into_iter().flatten().filter(|j| j["ratio"] == "9:16" && j["edit"] != json!(true) && j["thumb"].is_string()).cloned().collect())
+    let list: Vec<Value> = status["history"].as_array().into_iter().flatten().filter(|j| j["ratio"] == "9:16" && j["edit"] != json!(true) && j["thumb"].is_string()).cloned().collect();
+    // Tautan yang gagal dibuat hanya membuat setelan lama tampil terpisah.
+    let _ = link(&app.studio, rupa::port(), &list);
+    Ok(list)
+}
+
+/// Setelan dari versi lama belum mencatat asalnya. Yang sama persis dengan satu hasil di riwayat ditautkan ke situ.
+fn link(studio: &Studio, port: u16, history: &[Value]) -> Result<()> {
+    let loose: Vec<Preset> = studio.book().presets.into_iter().filter(|p| p.source.is_empty()).collect();
+    if loose.is_empty() {
+        return Ok(());
+    }
+    let ids = || history.iter().filter_map(|j| safe(j["id"].as_str()?).ok());
+    let Some(first) = ids().next() else { return Ok(()) };
+    let first = rupa::get(port, &format!("/api/job/{first}"))?;
+    let Some(root) = first["items"][0]["localPath"].as_str().and_then(|p| Some(Path::new(p).parent()?.parent()?.to_path_buf())) else { return Ok(()) };
+    for preset in loose {
+        let shown = studio.dir.join("setelan").join(&preset.id).join("contoh.png");
+        let size = std::fs::metadata(&shown).map(|m| m.len()).unwrap_or(0);
+        for id in ids() {
+            let result = root.join(id).join("result-0.png");
+            if size == 0 || std::fs::metadata(&result).map_or(true, |m| m.len() != size) || std::fs::read(&result).ok() != std::fs::read(&shown).ok() {
+                continue;
+            }
+            if recipe(&rupa::get(port, &format!("/api/job/{id}"))?).is_ok_and(|r| r == (preset.duration, preset.fields.clone(), preset.images.clone())) {
+                studio.change(|b| {
+                    if let Some(p) = b.presets.iter_mut().find(|p| p.id == preset.id) {
+                        p.source = id.into();
+                    }
+                    Ok(())
+                })?;
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Isian formulir Studio dari satu hasil lama. Produk dan catatannya milik produk lama, kecuali catatan yang ditulis pengguna.
@@ -938,32 +1141,36 @@ fn recipe(job: &Value) -> Result<(u32, BTreeMap<String, String>, Vec<String>)> {
     Ok((duration, fields, images.into_iter().filter(|(_, on)| *on).map(|(n, _)| n.to_string()).collect()))
 }
 
+/// Ikuti satu hasil di riwayat Rupa Studio. Wajah, gaya, latar, dan isiannya disalin, supaya antrean tetap jalan
+/// walaupun hasil itu dihapus dari Studio. Yang sudah pernah disalin dipakai lagi.
 #[tauri::command(async)]
-pub fn produce_add_preset(app: Shared, job: String, name: String) -> Result<Value> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("Isi nama setelannya.".into());
+pub fn produce_style(app: Shared, job: String) -> Result<Value> {
+    let studio = &app.studio;
+    let known = |b: &Book| b.presets.iter().find(|p| p.source == job).map(|p| p.id.clone());
+    if let Some(id) = known(&studio.book()) {
+        return Ok(json!({ "id": id, "state": studio.snapshot() }));
     }
     let found = rupa::get(rupa::port(), &format!("/api/job/{}", safe(&job)?))?;
+    if found.is_null() {
+        return Err("Hasil ini sudah dihapus dari Rupa Studio.".into());
+    }
     let (duration, fields, images) = recipe(&found)?;
     let result = PathBuf::from(found["items"][0]["localPath"].as_str().ok_or("Hasil gambarnya tidak ditemukan.")?);
     let from = result.parent().ok_or("Folder hasilnya tidak ditemukan.")?;
     let id = uuid::Uuid::new_v4().to_string();
-    let to = app.studio.dir.join("setelan").join(&id);
+    let to = studio.dir.join("setelan").join(&id);
     std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
     let copied = std::fs::copy(&result, to.join("contoh.png")).and_then(|_| images.iter().try_for_each(|n| std::fs::copy(from.join(format!("{n}.png")), to.join(format!("{n}.png"))).map(|_| ())));
     if let Err(e) = copied {
         let _ = std::fs::remove_dir_all(&to);
-        return Err(format!("Gambar setelan tidak bisa disalin: {e}"));
+        return Err(format!("Gambar dari hasil ini tidak bisa disalin: {e}"));
     }
-    app.studio.change(|b| {
-        if b.preset.is_empty() {
-            b.preset = id.clone();
-        }
-        b.presets.push(Preset { id, name: name.into(), duration, fields, images });
+    let name = format!("hasil {}", sheet::day_name(found["time"].as_u64().unwrap_or(0)));
+    studio.change(|b| {
+        b.presets.push(Preset { id: id.clone(), name, duration, source: job.clone(), fields, images });
         Ok(())
     })?;
-    Ok(app.studio.snapshot())
+    Ok(json!({ "id": id, "state": studio.snapshot() }))
 }
 
 /// Ambil setelan yang dikirim lewat tombol "Pakai di Panel" di Rupa Studio.
@@ -1003,7 +1210,7 @@ fn receive(studio: &Studio, port: u16, sent: &Value) -> Result<Option<Value>> {
             std::fs::copy(to.join(shown), to.join("contoh.png")).map(|_| ()).map_err(|e| e.to_string())
         };
         let name = sent["name"].as_str().unwrap_or("").trim();
-        let preset = Preset { id: id.into(), name: name.into(), duration, fields, images: images.clone() };
+        let preset = Preset { id: id.into(), name: name.into(), duration, source: String::new(), fields, images: images.clone() };
         match copy().and_then(|_| studio.change(|b| Ok(b.receive(preset)))) {
             Ok((name, chosen)) => new = Some(json!({ "name": name, "chosen": chosen })),
             Err(e) => {
@@ -1042,7 +1249,6 @@ fn active(stage: &Stage) -> bool {
 
 #[derive(Deserialize)]
 pub struct Options {
-    preset: String,
     songs: String,
     rotation: Vec<String>,
     target: String,
@@ -1061,7 +1267,7 @@ pub fn produce_options(app: Shared, options: Options) -> Result<Value> {
     let hidden = options.hidden;
     let switched = app.studio.change(|b| {
         let switched = b.hidden != hidden;
-        (b.preset, b.songs, b.rotation, b.target, b.review, b.hidden, b.switch) = (options.preset, songs, options.rotation, target, options.review, hidden, options.switch);
+        (b.songs, b.rotation, b.target, b.review, b.hidden, b.switch) = (songs, options.rotation, target, options.review, hidden, options.switch);
         Ok(switched)
     })?;
     // Berlaku juga untuk video yang sedang dibuat.
@@ -1100,9 +1306,8 @@ pub fn produce_item(app: Shared, id: String, preset: Option<String>, music: Opti
             if item.clicked && active(&item.stage) {
                 return Err("Videonya sudah dibuat di Flow, jadi setelannya tidak bisa diganti.".into());
             }
-            (item.preset, item.approved) = (preset, false);
-            item.job.clear();
-            item.used.clear();
+            item.preset = preset;
+            item.drop_image();
             if item.stage == Stage::Review {
                 item.stage = Stage::Queued;
             }
@@ -1118,27 +1323,55 @@ pub fn produce_item(app: Shared, id: String, preset: Option<String>, music: Opti
         }
         Ok(())
     })?;
+    app.studio.moved();
+    Ok(app.studio.snapshot())
+}
+
+#[derive(Deserialize)]
+pub struct Pick {
+    id: String,
+    job: String,
+    index: usize,
+}
+
+/// Pakai gambar yang sudah ada di Rupa Studio untuk video produk-produk ini.
+#[tauri::command(async)]
+pub fn produce_use(app: Shared, picks: Vec<Pick>) -> Result<Value> {
+    let mut found = Vec::new();
+    for pick in &picks {
+        let job = rupa::get(rupa::port(), &format!("/api/job/{}", safe(&pick.job)?))?;
+        if job["shopeeId"] != json!(pick.id) || job["ratio"] != "9:16" || !job["items"][pick.index]["url"].is_string() {
+            return Err("Gambarnya sudah tidak ada di Rupa Studio. Muat ulang daftarnya.".into());
+        }
+        found.push(job["duration"].as_u64().unwrap_or(0) as u32);
+    }
+    app.studio.change(|b| {
+        for (pick, seconds) in picks.iter().zip(&found) {
+            let item = b.items.entry(safe(&pick.id)?.into()).or_default();
+            if active(&item.stage) || item.bound() {
+                return Err("Produk ini sedang dikerjakan atau videonya sudah dibayar, jadi gambarnya tidak bisa diganti.".into());
+            }
+            item.drop_image();
+            (item.job, item.pick, item.seconds, item.approved) = (pick.job.clone(), pick.index, *seconds, true);
+        }
+        Ok(())
+    })?;
     Ok(app.studio.snapshot())
 }
 
 /// Yang akan terjadi bila produk-produk ini dijalankan. Tidak mengubah apa pun.
 #[tauri::command(async)]
-pub fn produce_plan(app: Shared, ids: Vec<String>) -> Result<Value> {
-    plan(&app.studio, &ids)
+pub fn produce_plan(app: Shared, ids: Vec<String>, goal: Goal, style: Option<String>) -> Result<Value> {
+    plan(&app.studio, &ids, goal, style.as_deref())
 }
 
-fn plan(studio: &Studio, ids: &[String]) -> Result<Value> {
+fn plan(studio: &Studio, ids: &[String], goal: Goal, style: Option<&str>) -> Result<Value> {
     let book = studio.book();
-    let (mut credits, mut videos, mut problems) = (0, 0, Vec::new());
+    let (mut credits, mut problems) = (0, Vec::new());
     for id in ids {
-        let mut item = book.items.get(id).cloned().unwrap_or_default();
-        if item.stage == Stage::Done {
-            item = fresh(&item);
-        }
-        match preset(&book, &item).and_then(|p| studio.song(&book, &item, p.duration).map(|_| p.duration)) {
-            Ok(seconds) => {
-                videos += 1;
-                if !item.clicked {
+        match ready(studio, &book, id, goal, style) {
+            Ok((item, seconds)) => {
+                if goal == Goal::Video && !item.clicked {
                     credits += seconds * flow::PRICE;
                 }
             }
@@ -1149,7 +1382,21 @@ fn plan(studio: &Studio, ids: &[String]) -> Result<Value> {
             }
         }
     }
-    Ok(json!({ "videos": videos, "credits": credits, "problems": problems, "review": book.review }))
+    Ok(json!({ "credits": credits, "problems": problems, "review": book.review }))
+}
+
+/// Keadaan satu produk saat mulai dan durasi videonya, atau alasan kenapa belum bisa dikerjakan.
+fn ready(studio: &Studio, book: &Book, id: &str, goal: Goal, style: Option<&str>) -> Result<(Item, u32)> {
+    let item = book.items.get(id).cloned().unwrap_or_default();
+    if goal != Goal::Video && item.bound() {
+        return Err("Ada produk yang videonya sudah dibayar di Flow tetapi belum selesai. Selesaikan dulu lewat Buat video.".into());
+    }
+    let mut item = item.toward(goal);
+    if let Some(style) = style {
+        item.restyle(style);
+    }
+    let seconds = if goal == Goal::Song { kept(&studio.work(safe(id)?).join("flow.mp4"))? } else { duration(book, &item)? };
+    Ok((item, seconds))
 }
 
 /// Mulai dari awal, dengan pilihan setelan dan lagu yang sama.
@@ -1157,37 +1404,97 @@ fn fresh(item: &Item) -> Item {
     Item { preset: item.preset.clone(), music: item.music.clone(), ..Default::default() }
 }
 
+/// `style`: gaya untuk gambar yang dibuat, sekaligus menjadi pilihan awal berikutnya.
+/// `check`: periksa gambarnya dulu sebelum dibuatkan video. Tanpa itu, pilihan sebelumnya yang dipakai.
+/// `music`: lagu untuk semua produk ini, kosong berarti bergantian. Tanpa itu, pilihan tiap produk yang dipakai.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
-pub fn produce_start(handle: AppHandle, app: Shared, ids: Vec<String>, flow: Option<String>, switch: Option<bool>) -> Result<Value> {
+pub fn produce_start(handle: AppHandle, app: Shared, ids: Vec<String>, goal: Goal, style: Option<String>, flow: Option<String>, switch: Option<bool>, music: Option<String>, check: Option<bool>) -> Result<Value> {
     if !ids.is_empty() {
-        if flow.as_ref().is_some_and(|f| !app.studio.book().flows.iter().any(|a| a.id == *f)) {
+        app.studio.enqueue(&ids, goal, style, flow, switch, music, check)?;
+        app.studio.tidy();
+    }
+    begin(&handle);
+    Ok(app.studio.snapshot())
+}
+
+impl Studio {
+    /// Antrean tertahan di satu akun, lalu produk berikutnya dipindah ke akun lain: alasan lamanya tidak berlaku lagi,
+    /// dan **Buka Flow** harus membuka akun yang baru.
+    fn moved(&self) {
+        let book = self.book();
+        let next = book.items.values().filter(|i| i.stage == Stage::Queued).min_by_key(|i| i.order);
+        let Some(account) = next.and_then(|i| book.flow_of(i).ok()) else { return };
+        let mut now = self.now.lock().unwrap();
+        if !now.running && !now.halt.is_empty() && !now.account.is_empty() && now.account != account.id {
+            now.halt = format!("Berikutnya memakai akun Flow {}. Klik Lanjutkan.", account.name);
+            now.account = account.id;
+        }
+    }
+
+    /// Buang salinan hasil Studio yang tidak dipakai produk mana pun. Kiriman "Pakai di Panel" dihapus sendiri oleh pengguna.
+    fn tidy(&self) {
+        let gone = self.change(|b| {
+            let used = |id: &str| b.preset == id || b.items.values().any(|i| i.preset == id || i.used == id && (i.seconds == 0 || active(&i.stage)));
+            let gone: Vec<String> = b.presets.iter().filter(|p| !p.source.is_empty() && !used(&p.id)).map(|p| p.id.clone()).collect();
+            b.presets.retain(|p| !gone.contains(&p.id));
+            Ok(gone)
+        });
+        for id in gone.unwrap_or_default() {
+            let _ = std::fs::remove_dir_all(self.dir.join("setelan").join(id));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue(&self, ids: &[String], goal: Goal, style: Option<String>, flow: Option<String>, switch: Option<bool>, music: Option<String>, check: Option<bool>) -> Result<()> {
+        let book = self.book();
+        if flow.as_ref().is_some_and(|f| !book.flows.iter().any(|a| a.id == *f)) {
             return Err("Akun Flow-nya sudah dihapus. Pilih akun lain.".into());
         }
-        if let Some(problem) = plan(&app.studio, &ids)?["problems"][0].as_str() {
-            return Err(problem.into());
+        // Semuanya diperiksa dulu, supaya tidak ada yang masuk antrean separuh.
+        for id in ids {
+            let (mut item, seconds) = ready(self, &book, id, goal, style.as_deref())?;
+            if goal != Goal::Image {
+                item.music = music.clone().unwrap_or(item.music);
+                self.song(&book, &item, seconds)?;
+            }
         }
-        app.studio.change(|b| {
+        self.change(|b| {
             b.switch = switch.unwrap_or(b.switch);
+            b.check = check.unwrap_or(b.check);
+            if let Some(style) = &style {
+                // Yang sudah menunggu dengan pilihan lama tidak ikut berganti.
+                let old = std::mem::replace(&mut b.preset, style.clone());
+                for item in b.items.values_mut().filter(|i| active(&i.stage) && i.preset.is_empty() && i.used.is_empty()) {
+                    item.preset = old.clone();
+                }
+            }
             let mut order = b.items.values().map(|i| i.order).max().unwrap_or(0);
-            for id in &ids {
+            for id in ids {
                 let item = b.items.entry(safe(id)?.into()).or_default();
                 if active(&item.stage) {
                     continue;
                 }
-                if item.stage == Stage::Done {
-                    *item = fresh(item);
+                if goal != Goal::Video && item.bound() {
+                    return Err("Keadaan produk ini sudah berubah. Coba lagi.".into());
                 }
-                if let Some(flow) = flow.as_ref().filter(|_| !item.bound()) {
+                *item = item.toward(goal);
+                if let Some(style) = &style {
+                    item.restyle(style);
+                }
+                if let Some(music) = music.as_ref().filter(|_| goal != Goal::Image) {
+                    item.music = music.clone();
+                }
+                if let Some(flow) = flow.as_ref().filter(|_| goal == Goal::Video && !item.bound()) {
                     item.flow = flow.clone();
                 }
+                item.check = check.or(item.check);
                 order += 1;
                 (item.stage, item.order, item.error) = (Stage::Queued, order, String::new());
             }
             Ok(())
-        })?;
+        })
     }
-    begin(&handle);
-    Ok(app.studio.snapshot())
 }
 
 /// Jalankan antrean bila belum berjalan.
@@ -1219,11 +1526,12 @@ pub fn produce_act(handle: AppHandle, app: Shared, id: String, action: String) -
     studio.change(|b| {
         let item = b.items.get_mut(safe(&id)?).ok_or("Produk ini belum masuk antrean.")?;
         match (action.as_str(), &item.stage) {
+            // Yang hanya dibuatkan gambar tidak langsung memakai kredit.
+            ("approve", Stage::Review) if item.goal == Goal::Image => item.accept(),
             ("approve", Stage::Review) => (item.approved, item.stage) = (true, Stage::Queued),
             ("redraw", Stage::Review) => {
-                item.job.clear();
-                item.used.clear();
-                (item.approved, item.stage) = (false, Stage::Queued);
+                item.drop_image();
+                item.stage = Stage::Queued;
             }
             // Hanya membuka project yang sama lalu menunggu dan mengunduh, tanpa kredit baru.
             ("resume", Stage::Check) => item.stage = Stage::Queued,
@@ -1231,6 +1539,13 @@ pub fn produce_act(handle: AppHandle, app: Shared, id: String, action: String) -
             ("again", Stage::Check) => {
                 (item.clicked, item.stage) = (false, Stage::Queued);
                 item.project.clear();
+            }
+            // Batal ganti lagu: video yang sudah jadi tetap selesai.
+            ("remove", Stage::Queued | Stage::Failed) if item.goal == Goal::Song => {
+                (item.goal, item.stage) = (Goal::Video, if item.out.is_empty() { Stage::Draft } else { Stage::Done });
+                if item.out.is_empty() {
+                    *item = fresh(item);
+                }
             }
             ("remove", Stage::Queued | Stage::Review | Stage::Failed | Stage::Check | Stage::Done) => *item = fresh(item),
             _ => return Err("Keadaan produk ini sudah berubah. Coba lagi.".into()),
@@ -1314,7 +1629,7 @@ pub fn produce_save_flow(app: Shared, id: String, name: String) -> Result<Value>
 
 /// Cek sisa kredit satu akun. Chrome-nya dibuka tersembunyi bila belum terbuka, lalu ditutup lagi.
 #[tauri::command(async)]
-pub fn produce_credits(app: Shared, id: String) -> Result<Value> {
+pub fn produce_credits(handle: AppHandle, app: Shared, id: String) -> Result<Value> {
     let studio = &app.studio;
     if !studio.book().flows.iter().any(|f| f.id == id) {
         return Err("Akun Flow tidak ditemukan.".into());
@@ -1325,12 +1640,21 @@ pub fn produce_credits(app: Shared, id: String) -> Result<Value> {
     studio.shown.store(false, Ordering::SeqCst);
     chrome::hush_downloads(&dir);
     let port = chrome::open(&dir, &[window::AWAY])?;
-    let found = if ours { window::place(port, true) } else { Ok(()) }.and_then(|_| flow::peek(port, &flow::home(), &AtomicBool::new(false)));
+    let found = if ours { window::place(port, true).map_err(|e| (e, false)) } else { Ok(()) }.and_then(|_| flow::peek(port, &flow::home(), &AtomicBool::new(false)));
     // Jendela yang sementara itu diminta pengguna dibiarkan terbuka.
     if ours && !studio.shown.load(Ordering::SeqCst) {
         let _ = chrome::close(&dir);
     }
-    studio.note_credits(&id, &found?)?;
+    match found {
+        Ok(found) => studio.note_credits(&id, &found)?,
+        Err((text, signed_out)) => {
+            if signed_out {
+                studio.note_signed_out(&id)?;
+                announce(&handle);
+            }
+            return Err(text);
+        }
+    }
     Ok(studio.snapshot())
 }
 
@@ -1338,6 +1662,7 @@ pub fn produce_credits(app: Shared, id: String) -> Result<Value> {
 #[tauri::command(async)]
 pub fn produce_select_flow(app: Shared, id: String, all: bool) -> Result<Value> {
     app.studio.change(|b| b.select_flow(&id, all))?;
+    app.studio.moved();
     Ok(app.studio.snapshot())
 }
 
@@ -1509,11 +1834,131 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let plan = |ids: &[&str]| plan(&studio, &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()).unwrap();
+        let plan = |ids: &[&str]| plan(&studio, &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>(), Goal::Video, None).unwrap();
         let good = plan(&["new", "paid", "done"]);
-        assert_eq!((good["videos"].as_u64(), good["credits"].as_u64(), good["problems"].as_array().unwrap().len()), (Some(3), Some(60), 0));
-        assert!(plan(&["long"])["problems"][0].as_str().unwrap().contains("15 detik"));
+        assert_eq!((good["credits"].as_u64(), good["problems"].as_array().unwrap().len()), (Some(60), 0));
+        let long = studio.enqueue(&["10".into(), "long".into()], Goal::Video, None, None, None, None, None).unwrap_err();
+        assert!(long.contains("15 detik"), "{long}");
+        assert_eq!(studio.get("10").stage, Stage::Draft, "tidak ada yang masuk antrean separuh");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn straight_to_video_stops_for_the_image_only_when_asked() {
+        let (dir, studio) = studio("langsung");
+        studio.change(|b| { b.presets = vec![Preset { id: "x".into(), duration: 10, ..Default::default() }]; b.preset = "x".into(); Ok(()) }).unwrap();
+        // Setelan "Periksa gambar" menyala, tetapi pilihan di dialognya yang menang.
+        assert!(studio.book().review && !studio.book().check);
+        let run = |id: &str, check| {
+            studio.change(|b| { b.items.insert(id.into(), Item { goal: Goal::Video, stage: Stage::Queued, check, ..Default::default() }); Ok(()) }).unwrap();
+            studio.get(id).must_check(&studio.book())
+        };
+        assert_eq!((run("a", Some(false)), run("b", Some(true)), run("c", None)), (false, true, true));
+        // Yang gagal lalu dicoba lagi memakai pilihan yang sama; yang sudah disetujui tidak ditanya lagi.
+        let failed = Item { stage: Stage::Failed, check: Some(false), job: "j".into(), ..Default::default() };
+        assert!(!failed.toward(Goal::Video).must_check(&studio.book()));
+        assert!(!Item { approved: true, check: Some(true), ..Default::default() }.must_check(&studio.book()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn moving_the_next_video_to_another_account_replaces_the_old_reason() {
+        let (dir, studio) = studio("pindah-akun");
+        studio
+            .change(|b| {
+                b.flows.push(FlowAccount { id: "dua".into(), name: "Dua".into(), ..Default::default() });
+                b.items.insert("a".into(), Item { stage: Stage::Queued, flow: "dua".into(), ..Default::default() });
+                Ok(())
+            })
+            .unwrap();
+        let held = Now { halt: "Kredit kurang".into(), account: "dua".into(), ..Default::default() };
+        let state = || { let now = studio.now.lock().unwrap(); (now.halt.clone(), now.account.clone()) };
+        *studio.now.lock().unwrap() = held.clone();
+        // Hanya bawaannya yang berganti: produknya tetap di akun lama, jadi alasannya masih berlaku.
+        studio.change(|b| b.select_flow(FIRST, false)).unwrap();
+        studio.moved();
+        assert_eq!(state(), ("Kredit kurang".into(), "dua".into()));
+        studio.change(|b| b.select_flow(FIRST, true)).unwrap();
+        studio.moved();
+        assert!(state().0.contains("Akun utama") && state().1 == FIRST);
+        // Yang sedang berjalan tidak disentuh.
+        *studio.now.lock().unwrap() = Now { running: true, ..held };
+        studio.moved();
+        assert_eq!(state().1, "dua");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn images_come_first_and_need_no_song() {
+        let (dir, studio) = studio("gambar");
+        studio.change(|b| { b.presets = vec![Preset { id: "x".into(), duration: 10, ..Default::default() }]; b.preset = "x".into(); Ok(()) }).unwrap();
+        let ids = ["a".to_string()];
+        assert_eq!(plan(&studio, &ids, Goal::Image, None).unwrap()["credits"], 0);
+        studio.enqueue(&ids, Goal::Image, None, None, None, None, None).unwrap();
+        assert!(studio.get("a").stage == Stage::Queued && studio.get("a").goal == Goal::Image);
+        studio.item("a", |i| { (i.job, i.used, i.seconds) = ("j".into(), "x".into(), 12); i.accept(); }).unwrap();
+        let a = studio.get("a");
+        assert!(a.stage == Stage::Draft && a.goal == Goal::Video && a.approved && a.job == "j");
+        // Durasinya mengikuti gambar itu, dan membuat gambar lagi tidak memakai yang lama.
+        assert_eq!(plan(&studio, &ids, Goal::Video, None).unwrap()["credits"], 12 * flow::PRICE);
+        assert!(a.toward(Goal::Image).job.is_empty() && !a.toward(Goal::Image).approved);
+        assert_eq!(Item { stage: Stage::Failed, goal: Goal::Image, ..a.clone() }.toward(Goal::Image).job, "j", "yang gagal separuh jalan diteruskan");
+        studio.item("a", |i| (i.stage, i.clicked) = (Stage::Failed, true)).unwrap();
+        assert!(studio.enqueue(&ids, Goal::Image, None, None, None, None, None).unwrap_err().contains("sudah dibayar"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_style_only_reaches_images_that_are_still_to_be_made() {
+        let (dir, studio) = studio("gaya");
+        let style = |id: &str, seconds| Preset { id: id.into(), duration: seconds, source: format!("hasil-{id}"), ..Default::default() };
+        studio
+            .change(|b| {
+                b.presets = vec![style("lama", 10), style("baru", 15), style("sisa", 10), Preset { source: String::new(), ..style("kiriman", 10) }];
+                b.preset = "lama".into();
+                b.items.insert("a1".into(), Item { stage: Stage::Queued, ..Default::default() });
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(plan(&studio, &["b2".into()], Goal::Video, Some("baru")).unwrap()["credits"], 15 * flow::PRICE);
+        studio.enqueue(&["b2".into()], Goal::Image, Some("baru".into()), None, None, None, None).unwrap();
+        studio.tidy();
+        assert_eq!((studio.get("a1").preset.as_str(), studio.get("b2").preset.as_str(), studio.book().preset.as_str()), ("lama", "baru", "baru"));
+        assert_eq!(studio.book().presets.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["lama", "baru", "kiriman"]);
+        // Gambar yang sudah dipilih untuk video tetap dipakai; gambar separuh jalan dengan gaya lain dibuat ulang.
+        let made = Item { job: "j".into(), used: "lama".into(), approved: true, ..Default::default() };
+        let after = |goal| { let mut item = Item { goal, ..made.clone() }; item.restyle("baru"); item.job };
+        assert_eq!((after(Goal::Video).as_str(), after(Goal::Image).as_str()), ("j", ""));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_finished_video_keeps_its_image_for_the_next_one() {
+        let done = Item { stage: Stage::Done, clicked: true, project: "p".into(), job: "j".into(), used: "x".into(), pick: 1, seconds: 10, out: "a.mp4".into(), ..Default::default() };
+        let next = done.toward(Goal::Video);
+        assert!(!next.clicked && next.project.is_empty() && next.approved && (next.job.as_str(), next.pick, next.seconds) == ("j", 1, 10));
+        let song = done.toward(Goal::Song);
+        assert!(song.clicked && song.out == "a.mp4" && !Item { stage: Stage::Failed, ..song.clone() }.bound());
+        // Ganti lagu yang gagal tidak membuat video berikutnya dianggap sudah dibayar.
+        assert!(!Item { stage: Stage::Failed, ..song }.toward(Goal::Video).clicked);
+        let failed = Item { stage: Stage::Failed, clicked: true, ..Default::default() };
+        assert!(failed.bound() && failed.toward(Goal::Video).clicked);
+    }
+
+    #[test]
+    fn a_new_song_differs_from_the_current_one() {
+        let list = || vec![PathBuf::from("a.mp3"), PathBuf::from("b.mp3")];
+        let item = Item { goal: Goal::Song, song: "a.mp3".into(), ..Default::default() };
+        let left = |mut list: Vec<PathBuf>, item: &Item| { skip_current(&mut list, item); list.len() };
+        assert_eq!((left(list(), &item), left(vec!["a.mp3".into()], &item), left(list(), &Item { goal: Goal::Video, ..item.clone() })), (1, 1, 2));
+    }
+
+    #[test]
+    fn result_addresses_are_read_strictly() {
+        assert_eq!(result_of("/media/ab-1/result-2.png"), Some(("ab-1", 2)));
+        for bad in ["/media/../result-0.png", "/media/ab/original.png", "http://x/media/ab/result-0.png", ""] {
+            assert_eq!(result_of(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -1568,6 +2013,26 @@ mod tests {
     }
 
     #[test]
+    fn credits_without_a_login_in_this_panel_are_not_trusted() {
+        let (dir, studio) = studio("login");
+        let found = Balance { left: 720, reset: "Direset pada 12 Jan".into() };
+        studio.note_credits(FIRST, &found).unwrap();
+        let first = |s: &Studio| { let f = s.book().flows[0].clone(); (f.credits, f.signed_out) };
+        // Data disalin tanpa folder Chrome-nya.
+        assert_eq!(first(&Studio::open(&dir)), (None, true));
+        // Folder Chrome dibuat sesudah kreditnya dibaca di tempat lain.
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::create_dir_all(profile_in(&dir, FIRST)).unwrap();
+        assert_eq!(first(&Studio::open(&dir)), (None, false));
+        std::thread::sleep(Duration::from_millis(30));
+        studio.note_credits(FIRST, &found).unwrap();
+        assert_eq!(first(&Studio::open(&dir)), (Some(720), false));
+        studio.note_signed_out(FIRST).unwrap();
+        assert_eq!(first(&Studio::open(&dir)), (None, true));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_paid_video_stays_with_its_flow_account() {
         let (dir, studio) = studio("akun");
         studio
@@ -1596,6 +2061,8 @@ mod tests {
     #[test]
     fn checked_credits_are_kept_and_too_few_hold_the_queue() {
         let (dir, studio) = studio("sisa");
+        std::fs::create_dir_all(profile_in(&dir, FIRST)).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
         let found = Balance { left: 29, reset: "Direset pada 12 Jan".into() };
         studio.note_credits(FIRST, &found).unwrap();
         studio.note_credits("sudah dihapus", &found).unwrap();

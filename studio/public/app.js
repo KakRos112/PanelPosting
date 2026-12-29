@@ -545,46 +545,6 @@ $("settings").onsubmit = (e) => {
   submit("new", settingsData(true));
   if (innerWidth <= 920) $("canvas").scrollIntoView();
 };
-function panelStatus(text = "", bad = false) {
-  $("panelStatus").textContent = text;
-  $("panelStatus").classList.toggle("bad", bad);
-}
-$("sendPanel").onclick = () => {
-  if (!files.face.length) return alert("Unggah wajah model dahulu.");
-  if ($("motion").value === "clone" && !$("poseChoice").value) {
-    $("poseChoice").focus();
-    return alert("Pilih gaya tersimpan di Clone Pose dahulu.");
-  }
-  panelStatus();
-  $("panelName").value = "";
-  $("panelSend").hidden = $("panelName").disabled = false;
-  $("panelCancel").textContent = "Batal";
-  $("panelDialog").showModal();
-  $("panelName").focus();
-};
-$("panelCancel").onclick = () => $("panelDialog").close();
-$("panelForm").onsubmit = async (e) => {
-  e.preventDefault();
-  if ($("panelSend").disabled) return;
-  const data = settingsData(false);
-  data.append("name", $("panelName").value);
-  $("panelSend").disabled = true;
-  panelStatus("Mengirim…");
-  try {
-    await api("panel/presets", data);
-    embed.send({ preset: true });
-    if (window.parent !== window) return $("panelDialog").close(); // the panel opens Produksi itself
-    panelStatus("Terkirim. Buka tab Produksi di Panel Posting; setelannya masuk sendiri.");
-    $("panelSend").hidden = $("panelName").disabled = true;
-    $("panelCancel").textContent = "Tutup";
-    $("panelCancel").focus();
-  } catch (failure) {
-    // An older server answers unknown routes with an HTML page.
-    panelStatus(failure.message.startsWith("<") ? "Server Studio masih versi lama. Tutup lalu buka lagi Panel Posting." : failure.message, true);
-  } finally {
-    $("panelSend").disabled = false;
-  }
-};
 $("cancel").onclick = () => submit(id + "/cancel/" + idx);
 function selectedFlowSettings() {
   return {

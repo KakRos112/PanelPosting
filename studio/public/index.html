@@ -6,6 +6,7 @@
   />
   <title>Rupa Studio</title>
   <link rel="icon" type="image/png" sizes="128x128" href="/assets/icons/ai-file.png" />
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="prompts/library.css" />
   <link rel="stylesheet" href="products/products.css" />
@@ -14,6 +15,8 @@
   <link rel="stylesheet" href="pose.css" />
   <link rel="stylesheet" href="result-card.css" />
   <link rel="stylesheet" href="gallery.css" />
+  <link rel="stylesheet" href="panel.css" />
+  <link rel="stylesheet" href="waiting.css" />
   <header>
     <b class="logo"><i data-i="aperture"></i></b
     ><strong>Rupa <em>Studio</em></strong>
@@ -153,7 +156,6 @@
           <i data-i="sparkles"></i><span>Buat gambar + prompt</span>
         </button>
         <button id="promptOnly" type="button" hidden title="Pakai gambar terpilih dan gaya gerakan saat ini"><i data-i="clapperboard"></i>Buat prompt saja</button>
-        <button id="sendPanel" type="button" title="Kirim wajah, referensi, tempat, dan pilihan di atas ke tab Produksi di Panel Posting, tanpa membuat gambar"><i data-i="send"></i>Pakai di Panel</button>
         </div>
       </footer>
     </form>
@@ -444,18 +446,6 @@
       <button id="promptCancel" type="button" autofocus>Batal</button>
       <button id="promptApprove" type="button"><i data-i="sparkles"></i>Ya, buat ulang</button>
     </div>
-  </dialog>
-  <dialog id="panelDialog" aria-labelledby="panelDialogTitle">
-    <form id="panelForm">
-      <h2 id="panelDialogTitle">Pakai pengaturan ini di Panel?</h2>
-      <p>Wajah, referensi, tempat, gaya gerakan, tampilan, prompt tambahan, dan durasi dikirim sebagai setelan baru. Foto dan judul produk tidak ikut, karena panel mengisinya sendiri. Di panel, gambarnya selalu satu dan 9:16.</p>
-      <label>Nama setelan<input id="panelName" maxlength="60" required autocomplete="off" placeholder="Misalnya Balkon pagi"></label>
-      <p id="panelStatus" role="status"></p>
-      <div class="redo-confirm-actions">
-        <button id="panelCancel" type="button">Batal</button>
-        <button id="panelSend"><i data-i="send"></i>Kirim</button>
-      </div>
-    </form>
   </dialog>
   <dialog id="imageEditor" aria-labelledby="imageEditorTitle">
     <form id="imageEditForm">

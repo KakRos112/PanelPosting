@@ -1,4 +1,4 @@
-// Pakai di Panel: settings reach the panel's list without a product or a generated image.
+// Settings sent by older Studio pages still reach the panel's list; the page itself no longer sends them.
 const fs = require("node:fs"),
   path = require("node:path"),
   assert = require("node:assert/strict"),
@@ -25,8 +25,7 @@ const list = async () => (await fetch(url + "/api/panel/presets")).json();
     const dialogs = [];
     page.on("dialog", (d) => (dialogs.push(d.message()), d.accept()));
     await page.goto(url);
-    await page.click("#sendPanel");
-    assert.match(dialogs[0], /wajah/);
+    assert.equal(await page.locator("#sendPanel, #panelDialog").count(), 0);
     const photo = await sharp({ create: { width: 60, height: 80, channels: 3, background: "#884422" } }).png().toBuffer();
     const inputs = page.locator('#settings input[type="file"]');
     const image = { name: "a.png", mimeType: "image/png", buffer: photo };
@@ -35,11 +34,12 @@ const list = async () => (await fetch(url + "/api/panel/presets")).json();
     await page.selectOption("#shot", "full");
     await page.click("#duration button:nth-child(4)");
     await page.click("#ratio button:nth-child(2)");
-    await page.click("#sendPanel");
-    await page.fill("#panelName", " Balkon sore ");
-    await page.screenshot({ path: path.join(scratch, "dialog.png") });
-    await page.click("#panelSend");
-    await page.waitForFunction(() => document.querySelector("#panelStatus").textContent.startsWith("Terkirim"));
+    await page.evaluate(async () => {
+      const data = settingsData(false);
+      data.append("name", " Balkon sore ");
+      const reply = await fetch("/api/panel/presets", { method: "POST", headers: { "X-Rupa": "1" }, body: data });
+      if (!reply.ok) throw Error(await reply.text());
+    });
     const [sent, more] = await list();
     assert.ok(sent && !more);
     assert.deepEqual([sent.name, sent.ratio, sent.duration, sent.framing.shot, sent.ref, sent.location], ["Balkon sore", "9:16", 12, "full", true, true]);
@@ -54,7 +54,8 @@ const list = async () => (await fetch(url + "/api/panel/presets")).json();
     assert.equal((await post({ "X-Rupa": "1" })).status, 200);
     assert.deepEqual(await list(), []);
     assert.equal((await (await fetch(url + "/api/status")).json()).history.length, 0, "no image was made");
-    console.log("PASS settings sent to the panel " + path.join(scratch, "dialog.png"));
+    assert.deepEqual(dialogs, []);
+    console.log("PASS older settings still reach the panel");
   } finally {
     await browser.close();
   }

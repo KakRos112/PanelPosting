@@ -2,8 +2,8 @@
   width: 100%;
   margin-top: 6px;
   min-height: 29px;
-  border-color: #e4dff1;
-  background: #f8f6ff;
+  border-color: var(--p-line, #e4dff1);
+  background: var(--p-well, #f8f6ff);
   color: var(--v);
   padding: 5px 9px;
   font-size: 12px;
@@ -57,7 +57,7 @@
   box-shadow: 0 2px 8px #17112330;
 }
 .gallery-open-tab:hover {
-  background: var(--v) !important;
+  background: var(--p-fill, var(--v)) !important;
   color: white;
 }
 .gallery-open-tab i {
@@ -69,9 +69,9 @@
   aspect-ratio: 4 / 5;
   object-fit: contain;
   border-radius: 7px;
-  background: #f6f5fa;
+  background: var(--p-well, #f6f5fa);
 }
 .gallery-tile small {
   font-size: 11px;
-  color: #746b87;
+  color: var(--p-dim, #746b87);
 }

@@ -60,6 +60,8 @@ struct App {
     in_tray: AtomicBool,
     /// Ringkasan yang diminta lewat klik notifikasi, sampai diambil tampilan
     wanted: Mutex<Option<u64>>,
+    /// Produk baru dari ekstensi Shopee belum ditunjukkan di tab Studio
+    arrived: AtomicBool,
     /// Alasan status belum bisa ditulis ke Excel, menurut ID sumber
     unwritten: Mutex<BTreeMap<String, String>>,
     /// Tab Produksi, dengan antrean dan jendela Chrome-nya sendiri
@@ -1423,6 +1425,30 @@ fn wanted(app: Shared) -> Option<u64> {
     app.wanted.lock().unwrap().take()
 }
 
+/// Produk baru dari ekstensi Shopee menunggu ditunjukkan. Hanya diberikan sekali.
+#[tauri::command(async)]
+fn arrived(app: Shared) -> bool {
+    app.arrived.swap(false, Ordering::SeqCst)
+}
+
+/// Tampilkan panel begitu ekstensi Shopee mengirim produk baru ke Studio.
+fn watch_shopee(handle: AppHandle) {
+    let app = handle.state::<App>();
+    let mut arrivals = rupa::Arrivals::default();
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if app.engine.state().0 != "on" {
+            continue;
+        }
+        let Ok(list) = rupa::get(rupa::port(), "/api/shopee/") else { continue };
+        if arrivals.is_new(&list) {
+            app.arrived.store(true, Ordering::SeqCst);
+            let _ = handle.emit("arrived", ());
+            view::show(&handle);
+        }
+    }
+}
+
 /// Kerjakan posting yang jamnya sudah tiba, satu per satu. Jalan terus selama aplikasi hidup, juga di tray.
 fn schedule(handle: AppHandle) {
     let app = handle.state::<App>();
@@ -1592,7 +1618,7 @@ fn main() {
             let mut log = Log::open(dir.join("log.jsonl"));
             log.adopt(&store.data.tasks.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>());
             let log = Mutex::new(log);
-            app.manage(App { engine: engine::Engine::new(&dir), studio: produce::Studio::open(&dir), mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())), unwritten: Default::default() });
+            app.manage(App { engine: engine::Engine::new(&dir), studio: produce::Studio::open(&dir), mirror: Mutex::new(None), adb: adb::Adb { dir: tools_dir() }, log, store: Mutex::new(store), dir, working: Mutex::new(()), stop: AtomicBool::new(false), pause: AtomicBool::new(false), job: Default::default(), view: Default::default(), cover: Default::default(), in_tray: AtomicBool::new(false), wanted: Mutex::new(notify::clicked(app.handle(), std::env::args())), arrived: AtomicBool::new(false), unwritten: Default::default() });
             notify::register(app.handle());
             view::tray(app)?;
             let handle = app.handle().clone();
@@ -1601,13 +1627,15 @@ fn main() {
             // Dinyalakan sejak awal, supaya ekstensi Shopee bisa mengirim produk. Kegagalannya tampil di tab Studio.
             std::thread::spawn(move || handle.state::<App>().engine.start());
             let handle = app.handle().clone();
+            std::thread::spawn(move || watch_shopee(handle));
+            let handle = app.handle().clone();
             std::thread::spawn(move || write_sheets(handle));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             load, save_content, revert_content, sync_rupa, select_video, save_steps, add_task, rename_task, lock_task, set_hidden, select_task, delete_task, export_tasks, import_tasks, save_slots, delete_slots, save_account, chrome_paths, open_profile, select_account, status, phones, phone_apps, phone_user, keyword, capture, set_theme, mirror_start, mirror_stop, mirror_send, mirror_paste, mirror_lock, mirror_volume,
-            open_chrome, close_chrome, import_cookies, videos, set_folder, pick_folder, select_source, save_source, delete_source, read_source, fill_source, set_source_time, set_source_content, open_source, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, session, show_step, read_log, clear_log, posting_video, posting_files, read_shot, view::compact, view::to_tray,
-            produce::produce_state, produce::produce_products, produce::produce_image, produce::produce_photo, produce::produce_history, produce::produce_add_preset, produce::produce_sent, produce::produce_delete_preset, produce::produce_options, produce::produce_choices, produce::produce_item, produce::produce_plan, produce::produce_start, produce::produce_act, produce::produce_stop, produce::produce_lock, produce::studio_state, produce::studio_start, produce::studio_link, produce::shopee_open, produce::produce_flow, produce::produce_credits, produce::produce_save_flow, produce::produce_select_flow, produce::produce_delete_flow
+            open_chrome, close_chrome, import_cookies, videos, set_folder, pick_folder, select_source, save_source, delete_source, read_source, fill_source, set_source_time, set_source_content, open_source, sample, stop, pause, pick, run, add_postings, set_posting, retry_postings, delete_postings, close_report, wanted, arrived, session, show_step, read_log, clear_log, posting_video, posting_files, read_shot, view::compact, view::to_tray,
+            produce::produce_state, produce::produce_products, produce::produce_image, produce::produce_photo, produce::produce_history, produce::produce_style, produce::produce_sent, produce::produce_delete_preset, produce::produce_options, produce::produce_choices, produce::produce_item, produce::produce_use, produce::produce_plan, produce::produce_start, produce::produce_act, produce::produce_stop, produce::produce_lock, produce::studio_state, produce::studio_start, produce::studio_link, produce::shopee_open, produce::produce_flow, produce::produce_credits, produce::produce_save_flow, produce::produce_select_flow, produce::produce_delete_flow
         ])
         .build(tauri::generate_context!())
         .expect("Panel Posting gagal dibuka")

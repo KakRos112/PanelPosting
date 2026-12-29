@@ -1,0 +1,42 @@
+/* Tampilan saat gambar sedang dibuat: bingkai seukuran hasilnya, dengan cahaya yang bergerak pelan. */
+.spinner i,
+#empty svg > path,
+#empty svg > circle { display: none; }
+
+#progress:not(.compact) .spinner {
+  width: auto;
+  height: 208px;
+  aspect-ratio: 9 / 16;
+  border: 1px solid var(--p-accent-line, #cfc2fb);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--p-card, white);
+}
+[data-ratio="16:9"] #progress:not(.compact) .spinner { height: 132px; aspect-ratio: 16 / 9; }
+[data-ratio="1:1"] #progress:not(.compact) .spinner { height: 168px; aspect-ratio: 1; }
+#progress:not(.compact) .spinner::before {
+  inset: -45%;
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(closest-side at 34% 36%, color-mix(in srgb, var(--v) 46%, transparent), transparent),
+    radial-gradient(closest-side at 68% 66%, color-mix(in srgb, var(--v) 26%, transparent), transparent);
+  animation: wait-drift 6s ease-in-out infinite alternate;
+}
+#progress:not(.compact) .spinner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 32%, color-mix(in srgb, var(--p-text, white) 15%, transparent) 50%, transparent 68%);
+  animation: wait-sweep 2.8s cubic-bezier(.45, 0, .25, 1) infinite;
+}
+/* Di atas gambar yang sudah ada: cukup cincin tipis. */
+.compact .spinner { width: 24px; height: 24px; background: none; }
+.compact .spinner::before { border-right-color: var(--p-line, #e0d7fd); }
+
+@keyframes wait-drift { from { transform: translate(-9%, -7%); } to { transform: translate(9%, 8%) rotate(18deg); } }
+@keyframes wait-sweep { from { transform: translateX(-100%); } 75%, to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  #progress:not(.compact) .spinner::before,
+  #progress:not(.compact) .spinner::after { animation: none; }
+}

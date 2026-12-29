@@ -105,7 +105,3 @@ Folder data menyimpan setiap pekerjaan, salinan input yang dinormalisasi, hasil 
 ## Teknis
 
 Lingkungan yang diuji memakai Node.js 24, Codex CLI 0.164 dan Chrome di Windows. Dependensi sudah dipasang. Jika dipindah ke PC lain, pasang Node.js dan Codex CLI, jalankan codex login dengan ChatGPT, lalu npm ci. Klik indikator koneksi untuk cek ulang. RUPA_MODEL dapat diatur sebelum menjalankan server bila model bawaan aplikasi tidak tersedia. Panduan AI ada di instructions. npm test menjalankan simulasi lokal di Chrome tanpa memakai akun AI.
-
-## Pakai di Panel
-
-**Pakai di Panel** di bawah Pengaturan mengirim wajah, referensi, tempat, gaya gerakan, tampilan, prompt tambahan, dan durasi ke tab **Produksi** di Panel Posting, tanpa membuat gambar. Foto dan judul produk tidak ikut. Kiriman menunggu di `data/panel-presets` sampai diambil panel, jadi panel boleh sedang tertutup.

@@ -13,7 +13,7 @@
   gap: 20px;
 }
 .pose-card {
-  background: white;
+  background: var(--p-card, white);
   border: 1px solid var(--line);
   border-radius: 16px;
   padding: 21px;
@@ -44,10 +44,10 @@
   padding: 24px 10px;
   text-align: center;
   justify-items: center;
-  border: 1px dashed #b59bed;
+  border: 1px dashed var(--p-accent-line, #b59bed);
   border-radius: 12px;
   color: var(--v);
-  background: #faf9ff;
+  background: var(--p-well, #faf9ff);
   overflow-wrap: anywhere;
 }
 .pose-upload input {
@@ -66,7 +66,7 @@
 #poseEmpty,
 #poseList {
   font-size: 13px;
-  color: #716984;
+  color: var(--p-dim, #716984);
   line-height: 1.6;
 }
 #poseStatus:empty {
@@ -74,7 +74,7 @@
 }
 #poseAnalyze,
 #usePose {
-  background: var(--v);
+  background: var(--p-fill, var(--v));
   color: white;
 }
 #poseAnalyze:hover,
@@ -97,7 +97,7 @@
 #poseList button[aria-pressed="true"] {
   color: var(--v);
   background: var(--soft);
-  border-color: #cfbbff;
+  border-color: var(--p-accent-line, #cfbbff);
 }
 #poseEmpty {
   display: grid;
@@ -106,7 +106,7 @@
   min-height: 390px;
   gap: 12px;
   text-align: center;
-  background: #faf9fe;
+  background: var(--p-well, #faf9fe);
   border-radius: 12px;
 }
 #poseEmpty i {
@@ -125,7 +125,7 @@
   justify-content: start;
   gap: 24px;
   margin: 18px 0;
-  background: #faf9fe;
+  background: var(--p-well, #faf9fe);
   padding: 16px;
   border-radius: 12px;
 }

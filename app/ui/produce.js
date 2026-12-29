@@ -11,7 +11,7 @@ const STAGES = {
 const PRICE = 3;
 const fileName = (path) => path.split('\\').pop();
 
-export function createProduce({ el, icon, hint, notice, submit, menu, studio, copier, thumb, openFilm, closeOutside, videosChanged }) {
+export function createProduce({ el, icon, hint, notice, submit, menu, dragPick, studio, copier, thumb, openFilm, closeOutside, videosChanged }) {
   let products = [];
   let book = { presets: [], flows: [], items: {} };
   let now = {};
@@ -26,14 +26,19 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
   const bound = (id) => !!item(id).clicked && item(id).stage !== 'done';
   /** Akun yang sedang dicek kreditnya. */
   const checking = new Set();
-  const credits = (f) => (checking.has(f.id) ? 'mengecek…' : f.credits == null ? '' : `${f.credits.toLocaleString('id-ID')} kredit`);
+  const credits = (f) => (checking.has(f.id) ? 'mengecek…' : f.signed_out ? 'belum login' : f.credits == null ? '' : `${f.credits.toLocaleString('id-ID')} kredit`);
   const withCredits = (f) => [f.name, credits(f)].filter(Boolean).join(' · ');
-  const checkedAt = (f) => (f.credits == null ? 'Kredit belum dicek.' : `${[f.reset, `Dicek ${new Date(f.checked).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`].filter(Boolean).join('. ')}.`);
+  const checkedAt = (f) => (f.signed_out ? 'Akun ini belum login di Chrome panel ini. Klik Buka jendelanya untuk login, lalu Cek kredit.' : f.credits == null ? 'Kredit belum dicek.' : `${[f.reset, `Dicek ${new Date(f.checked).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`].filter(Boolean).join('. ')}.`);
   const presetOf = (id) => book.presets.find((p) => p.id === (item(id).used || item(id).preset || book.preset));
 
   function take(state) {
+    const before = now.running;
     ({ book, now } = state);
     draw();
+    const left = products.filter(kinds.check).length;
+    if (open && before && !now.running && left) notice(`${left} gambar menunggu di Periksa gambar.`, 'ok');
+    // Gambar yang baru jadi belum ada di daftar yang terakhir dibaca.
+    if (open && before && !now.running) refresh().catch(() => {});
   }
   /** Jalankan perintah; galatnya tampil di panel. */
   const ask = async (command, args) => {
@@ -65,18 +70,91 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
   });
 
   // ---------- Daftar ----------
+  const waiting = (p) => !p.videos.length && item(p.id).stage === 'draft';
   const kinds = {
-    todo: (p) => !p.videos.length && item(p.id).stage === 'draft',
-    active: (p) => [...ACTIVE, 'failed'].includes(item(p.id).stage),
+    bare: (p) => waiting(p) && !p.images.length,
+    check: (p) => item(p.id).stage === 'review',
+    ready: (p) => waiting(p) && p.images.length > 0,
+    active: (p) => [...ACTIVE, 'failed'].includes(item(p.id).stage) && item(p.id).stage !== 'review',
     done: (p) => item(p.id).stage === 'done' || (p.videos.length > 0 && item(p.id).stage === 'draft'),
     all: () => true,
   };
-  let kind = 'todo';
+  const EMPTY = {
+    bare: 'Semua produk sudah punya gambar. Lanjutkan di Siap dibuat video.', check: 'Tidak ada gambar yang menunggu diperiksa.',
+    ready: 'Belum ada gambar yang siap. Buat dulu dari Belum ada gambar.', active: 'Antrean kosong.',
+  };
+  let kind = 'bare';
   function list() {
     const words = $('makeSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
     return products.filter((p) => kinds[kind](p) && words.every((w) => `${p.code} ${p.title}`.toLowerCase().includes(w)));
   }
   const free = (p) => !ACTIVE.includes(item(p.id).stage);
+  /** Di Periksa gambar, yang dicentang adalah gambar yang menunggu diputuskan. */
+  const tickable = (p) => (kind === 'check' ? kinds.check(p) : free(p));
+  const chosen = () => products.filter((p) => picked.has(p.id));
+
+  // ---------- Gambar ----------
+  const imageKey = (image) => `${image.job}-${image.index}`;
+  /** Gambar yang akan dijadikan video, atau kosong bila ada beberapa dan belum dipilih. */
+  function imageOf(p) {
+    const it = item(p.id);
+    return p.images.find((i) => i.job === it.job && i.index === (it.pick ?? 0)) ?? (p.images.length === 1 ? p.images[0] : null);
+  }
+  async function showImage(p, image) {
+    photo = null;
+    try {
+      $('photoLarge').src = await invoke('produce_image', { kind: 'besar', id: imageKey(image) });
+      $('photoLarge').alt = `Gambar ${p.code}`;
+      $('photoTitle').textContent = `${p.code} · ${p.title}`;
+      $('photoMove').hidden = true;
+      if (!$('photoDialog').open) $('photoDialog').showModal();
+    } catch (error) {
+      notice(String(error), 'fail');
+    }
+  }
+  /** Pilih satu dari beberapa gambar untuk tiap produk, lalu teruskan ke `then`. */
+  function choose(list, then) {
+    const box = $('pickDialog');
+    $('pickList').replaceChildren(...list.map((p) => {
+      const now = imageOf(p) ?? p.images[0];
+      return el('fieldset', {}, el('legend', { textContent: `${p.code} ${p.title}` }), ...p.images.map((image, i) => el('label', {},
+        el('input', { type: 'radio', name: p.id, value: imageKey(image), checked: image === now, ariaLabel: `Gambar ${i + 1} ${p.code}` }), picture('gambar', imageKey(image), ''))));
+    }));
+    submit(box, async () => {
+      take(await adopt(list.map((p) => [p, p.images.find((i) => imageKey(i) === $('pickList').querySelector(`input[name="${p.id}"]:checked`).value)])));
+      // Setelah dialog ini tertutup.
+      if (then) setTimeout(then);
+    });
+  }
+  const adopt = (pairs) => invoke('produce_use', { picks: pairs.map(([p, image]) => ({ id: p.id, ...image })) });
+  /** Gambar yang akan dipakai di daftar Siap dibuat video. */
+  function imageCell(p) {
+    const image = imageOf(p);
+    const many = p.images.length > 1;
+    const button = el('button', { type: 'button', className: 'photo-open', onclick: () => (many ? choose([p]) : showImage(p, image)) }, picture('gambar', imageKey(image ?? p.images[0]), ''));
+    return hint(button, many ? `Pilih gambar ${p.code}` : `Perbesar gambar ${p.code}`, many ? `${p.images.length} gambar. Klik untuk memilih yang dijadikan video.` : 'Gambar ini yang dijadikan video.');
+  }
+  async function decide(list, action) {
+    for (const p of list) await ask('produce_act', { id: p.id, action });
+    picked.clear();
+    draw();
+  }
+  /** Kredit yang mulai terpakai bila gambarnya disetujui. Yang hanya dibuatkan gambar belum memakai apa pun. */
+  const costNow = (p) => (item(p.id).goal === 'image' ? 0 : cost(p.id));
+  /** Gambar yang menunggu diperiksa, berjejer. */
+  function card(p) {
+    const it = item(p.id);
+    const tick = el('input', { type: 'checkbox', className: 'tick', checked: picked.has(p.id), ariaLabel: `Pilih ${p.code}`, onchange: () => {
+      if (tick.checked) picked.add(p.id);
+      else picked.delete(p.id);
+      showBar();
+    } });
+    const large = hint(el('button', { type: 'button', className: 'shot', onclick: () => review(p) }, picture('besar', `${it.job}-${it.pick ?? 0}`, `Gambar ${p.code}`)), `Perbesar gambar ${p.code}`, 'Lihat besar, lalu setujui atau buat ulang.');
+    const yes = hint(el('button', { type: 'button', className: 'main', onclick: () => decide([p], 'approve') }, icon('check'), costNow(p) ? `Setujui (${costNow(p)} kredit)` : 'Setujui'), `Setujui ${p.code}`, costNow(p) ? 'Lanjut membuat videonya di Flow.' : 'Masuk ke Siap dibuat video. Belum memakai kredit.');
+    const redo = act(`Buat ulang ${p.code}`, 'arrows-clockwise', 'Minta gambar baru. Tidak memakai kredit Flow.', () => decide([p], 'redraw'));
+    const out = act(`Keluarkan ${p.code}`, 'x', 'Keluarkan dari pemeriksaan. Gambarnya tetap ada di Rupa Studio.', () => decide([p], 'remove'));
+    return el('li', {}, tick, large, hint(el('p', {}, el('strong', { textContent: p.code }), ` ${p.title}`), p.code, p.title), el('div', { className: 'acts' }, yes, redo, out));
+  }
 
   // ---------- Foto, video, dan waktu ----------
   const exact = (time) => new Date(time).toLocaleString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -150,9 +228,10 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
       else picked.delete(p.id);
       showBar();
     } });
-    const [label, color] = it.stage === 'draft' ? (p.videos.length ? [`Sudah ada ${p.videos.length} video`, 'green'] : ['Belum ada video', '']) : STAGES[it.stage];
+    hint(tick, `Pilih ${p.code}`, 'Centang satu atau beberapa, atau tahan dan seret mouse.');
+    const [label, color] = it.stage === 'draft' ? (p.videos.length ? [`Sudah ada ${p.videos.length} video`, 'green'] : !p.images.length ? ['Belum ada gambar', ''] : imageOf(p) ? ['Gambar siap', 'green'] : [`Pilih dari ${p.images.length} gambar`, 'amber']) : STAGES[it.stage];
     const live = now.running && now.item === p.id;
-    const own = [it.preset && `setelan ${presetOf(p.id)?.name ?? ''}`, it.music && `lagu ${fileName(it.music)}`, book.flows.length > 1 && it.stage !== 'draft' && flowOf(p.id)?.name].filter(Boolean).join(', ');
+    const own = [it.music && `lagu ${fileName(it.music)}`, book.flows.length > 1 && it.stage !== 'draft' && flowOf(p.id)?.name].filter(Boolean).join(', ');
     const note = it.error || (live ? now.text : it.stage === 'done' ? fileName(it.out) : own);
     const since = age(p);
     const isNew = arrived.has(p.id) && it.stage === 'draft' && !p.videos.length;
@@ -165,16 +244,16 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
       acts.append(act('Cek lagi', 'arrows-clockwise', 'Buka lagi project ini di Flow, lalu unduh videonya bila sudah jadi. Tanpa kredit baru.', send('resume')));
       acts.append(act('Buat ulang', 'film-strip', 'Untuk video yang memang tidak ada di Flow. Memakai kredit lagi.', () => confirm(`Buat ulang ${p.code}?`, `Pastikan videonya memang tidak ada di Flow. Membuat ulang memakai ${cost(p.id)} kredit lagi.`, 'Buat ulang', () => invoke('produce_act', { id: p.id, action: 'again' }).then(take))));
     }
-    if (!['image', 'flow', 'music'].includes(it.stage)) acts.append(act(`Atur ${p.code}`, 'pencil-simple', 'Pakai setelan gambar atau lagu lain khusus untuk produk ini.', () => tune(p)));
+    if (!['image', 'flow', 'music'].includes(it.stage)) acts.append(act(`Atur ${p.code}`, 'pencil-simple', 'Pakai lagu atau akun Flow lain khusus untuk produk ini.', () => tune(p)));
     if (['queued', 'review', 'check', 'failed'].includes(it.stage)) {
       acts.append(act('Keluarkan', 'x', 'Keluarkan dari antrean. Gambar dan video yang sudah dibuat tidak dihapus dari Rupa Studio atau Flow.', () =>
-        it.clicked ? confirm(`Keluarkan ${p.code}?`, 'Videonya sudah dibuat di Flow dan kreditnya sudah terpakai. Setelah dikeluarkan, menjalankannya lagi berarti membuat video baru.', 'Keluarkan', () => invoke('produce_act', { id: p.id, action: 'remove' }).then(take)) : send('remove')()));
+        it.clicked && it.goal !== 'song' ? confirm(`Keluarkan ${p.code}?`, 'Videonya sudah dibuat di Flow dan kreditnya sudah terpakai. Setelah dikeluarkan, menjalankannya lagi berarti membuat video baru.', 'Keluarkan', () => invoke('produce_act', { id: p.id, action: 'remove' }).then(take)) : send('remove')()));
     }
     const large = hint(el('button', { type: 'button', className: 'photo-open', onclick: () => showPhoto(p, 0) }, picture('produk', p.id, '')), `Perbesar foto ${p.code}`, p.photos > 1 ? `${p.photos} foto produk.` : 'Lihat foto produknya.');
     const copy = hint(el('button', { type: 'button', className: 'copy-title' }), `Salin judul ${p.code}`, 'Salin judul produk ini.');
     copier(copy, () => p.title);
     const title = el('div', { className: 'title' }, hint(el('p', {}, el('strong', { textContent: p.code }), ` ${p.title}`), p.code, p.title), copy);
-    return el('li', { className: live ? 'running' : '' }, tick, large, ...(withFilms() ? [filmOf(p)] : []), el('div', {}, title, text), acts);
+    return el('li', { className: live ? 'running' : '' }, tick, large, ...(withFilms() ? [filmOf(p)] : kind === 'ready' ? [imageCell(p)] : []), el('div', {}, title, text), acts);
   }
 
   /** Saringan ini berisi produk yang sudah ada videonya, jadi kolom videonya ditampilkan. */
@@ -187,15 +266,13 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
       button.setAttribute('aria-pressed', name === kind);
       button.querySelector('b').textContent = products.filter(kinds[name]).length;
     }
-    for (const id of picked) if (!products.some((p) => p.id === id && free(p))) picked.delete(id);
-    const preset = book.presets.find((p) => p.id === book.preset);
+    filters.check.classList.toggle('call', products.some(kinds.check));
+    for (const id of picked) if (!products.some((p) => p.id === id && tickable(p))) picked.delete(id);
     const account = book.flows.find((f) => f.id === book.flow);
     $('makeAccount').querySelector('span').textContent = `Flow: ${account?.name ?? ''}`;
     $('makeAccount').querySelector('b').textContent = account ? credits(account) : '';
     if (account) hint($('makeAccount'), `Akun Flow: ${withCredits(account)}`, `${checkedAt(account)} Klik untuk cek kredit, pilih akun bawaan, tambah akun, atau login.`);
-    $('makeNote').textContent = preset
-      ? `Setelan ${preset.name}, ${preset.duration} detik · Lagu ${book.rotation?.length > 1 ? `${book.rotation.length} pilihan bergantian` : book.rotation?.length ? fileName(book.rotation[0]) : book.songs ? 'bergantian dari folder' : 'belum dipilih'} · Disimpan ke ${book.target || today}`
-      : 'Klik Setelan untuk memilih wajah, gaya, latar, dan folder lagu.';
+    $('makeNote').textContent = `Lagu ${book.rotation?.length > 1 ? `${book.rotation.length} pilihan bergantian` : book.rotation?.length ? fileName(book.rotation[0]) : book.songs ? 'bergantian dari folder' : 'belum dipilih'} · Disimpan ke ${book.target || today}`;
     const rows = list();
     // Digambar ulang hanya bila isinya berubah, supaya klik dan tooltip tidak terputus tiap persen kemajuan.
     const live = $('makes').querySelector('li.running .note');
@@ -206,18 +283,40 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
     }
     shown = key;
     const top = $('makes').scrollTop;
-    $('makes').classList.toggle('films', withFilms());
-    $('makes').replaceChildren(...rows.map(row));
-    if (!rows.length) $('makes').append(el('li', { className: 'empty', textContent: products.length ? 'Tidak ada produk di saringan ini.' : studio.state() !== 'on' ? 'Rupa Studio belum menyala.' : 'Belum ada produk. Tambahkan dulu dari Shopee ke Rupa Studio.' }));
+    $('makes').classList.toggle('films', withFilms() || kind === 'ready');
+    $('makes').classList.toggle('cards', kind === 'check');
+    $('makes').replaceChildren(...rows.map((p) => {
+      const line = (kind === 'check' ? card : row)(p);
+      // Hanya yang bisa dicentang yang ikut terpilih saat diseret.
+      if (tickable(p)) line.dataset.id = p.id;
+      return line;
+    }));
+    if (!rows.length) $('makes').append(el('li', { className: 'empty', textContent: products.length ? (!$('makeSearch').value && EMPTY[kind]) || 'Tidak ada produk di saringan ini.' : studio.state() !== 'on' ? 'Rupa Studio belum menyala.' : 'Belum ada produk. Tambahkan dulu dari Shopee ke Rupa Studio.' }));
     $('makes').scrollTop = top;
     showBar();
   }
 
+  const count = () => ($('makeCount').textContent = `${picked.size} dipilih`);
   function showBar() {
+    // Bilahnya menunggu seretan selesai, supaya daftarnya tidak bergeser di bawah mouse.
+    if (!$('lasso').hidden) return;
     $('makeBar').hidden = !picked.size;
-    $('makeCount').textContent = `${picked.size} dipilih`;
+    count();
+    const list0 = chosen();
+    const checking = kind === 'check';
+    $('makeYes').hidden = $('makeRedo').hidden = !checking;
+    $('makeRun').hidden = $('makeDraw').hidden = checking;
+    $('makeSong').hidden = checking || !list0.length || !list0.every(swappable);
+    // Tombol utamanya langkah berikutnya untuk saringan ini.
+    $('makeDraw').classList.toggle('main', kind === 'bare');
+    $('makeRun').classList.toggle('main', kind !== 'bare');
+    const name = kind === 'bare' ? 'Langsung sampai video' : 'Buat video';
+    $('makeRun').lastChild.textContent = name;
+    $('makeRun').setAttribute('aria-label', name);
     $('makes').querySelectorAll('.tick').forEach((tick, i) => (tick.checked = picked.has(list()[i]?.id)));
   }
+
+  dragPick($('makes'), picked, 'id', '.acts', { count, cancel: showBar, done: showBar });
 
   /** Bilah kemajuan, atau alasan antrean ditahan. */
   function drawNow() {
@@ -235,17 +334,56 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
   }
 
   // ---------- Dialog ----------
-  /** `need`: kredit yang dibutuhkan. Bila ada, akun Flow bisa dipilih dan pilihannya diteruskan ke `run`. */
-  function confirm(title, text, yes, run, need = 0) {
+  /** Kreditnya berubah selagi dialog terbuka, misalnya karena gayanya berdurasi lain. */
+  let confirmNeed = () => {};
+  /** `need`: kredit yang dibutuhkan. Bila ada, akun Flow bisa dipilih dan pilihannya diteruskan ke `run`. `songs`: pilihan lagu, bila lagunya bisa dipilih. */
+  function confirm(title, text, yes, run, need = 0, songs = null) {
     const box = $('sureDialog');
+    $('sureStyle').hidden = $('sureCheckLabel').hidden = true;
+    $('sureSongLine').hidden = !songs;
+    if (songs) {
+      $('sureSong').replaceChildren(...songs);
+      const show = () => {
+        stopSong();
+        $('sureListen').hidden = !$('sureSong').value.toLowerCase().endsWith('.mp3');
+      };
+      const label = (on) => {
+        $('sureListen').replaceChildren(icon(on ? 'stop' : 'play'));
+        hint($('sureListen'), on ? 'Hentikan lagu' : 'Putar lagu', 'Dengarkan lagu yang dipilih.');
+      };
+      label(false);
+      show();
+      $('sureSong').onchange = show;
+      $('sureListen').onclick = () => {
+        const mine = $('sureListen').dataset.on;
+        stopSong();
+        if (mine) return;
+        $('sureListen').dataset.on = 'ya';
+        label(true);
+        stopSong = () => {
+          stopSong = () => {};
+          player.ontimeupdate = player.onended = player.onerror = null;
+          player.pause();
+          delete $('sureListen').dataset.on;
+          label(false);
+        };
+        player.onended = player.onerror = () => stopSong();
+        player.src = convertFileSrc($('sureSong').value);
+        player.play().catch(() => {});
+      };
+    }
     $('sureFlowLabel').hidden = $('sureCredits').hidden = !need;
     $('sureSwitchLabel').hidden = !need || book.flows.length < 2;
+    confirmNeed = (credits) => {
+      need = credits;
+      $('sureFlow').onchange?.();
+    };
     if (need) {
       $('sureFlow').replaceChildren(...flowOptions(book.flow));
       $('sureSwitch').checked = book.flows.length > 1 && book.switch;
       $('sureFlow').onchange = $('sureSwitch').onchange = () => {
-        const { credits: left } = book.flows.find((f) => f.id === $('sureFlow').value);
-        $('sureCredits').textContent = left != null && left < need
+        const { credits: left, signed_out: out } = book.flows.find((f) => f.id === $('sureFlow').value);
+        $('sureCredits').textContent = out ? 'Akun ini belum login di panel. Login dulu lewat tombol Flow, lalu Buka jendelanya; tanpa itu antrean berhenti sebelum membuat video.' : left != null && left < need
           ? `Kredit akun ini kurang ${need - left} untuk semuanya. ${$('sureSwitch').checked ? 'Sisanya dibuat di akun lain yang kreditnya cukup.' : 'Antrean berhenti sendiri sebelum video yang kreditnya tidak cukup.'}`
           : 'Sisa kredit dicek lagi sebelum dan sesudah tiap video.';
       };
@@ -258,31 +396,157 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
     hint(ok, yes);
     submit(box, () => run($('sureFlow').value));
   }
+  // ---------- Gaya: ikut riwayat Studio ----------
+  let style = ''; // yang dipilih di dialog
+  let picking = Promise.resolve();
+  const styleNow = () => book.presets.find((p) => p.id === style);
+  /** Tampilkan riwayat Studio di dialog yang sedang terbuka. `changed` dipanggil setelah pilihannya berganti. */
+  async function showStyles(changed) {
+    const box = $('sureDialog');
+    const error = box.querySelector('form > .error');
+    style = book.preset;
+    picking = Promise.resolve();
+    $('sureStyle').hidden = false;
+    $('history').replaceChildren(el('p', { className: 'hint', textContent: 'Memuat riwayat Studio…' }));
+    $('sureStyleNote').textContent = '';
+    const when = (time) => new Date(time).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    try {
+      const history = await invoke('produce_history');
+      take(await invoke('produce_state'));
+      const tiles = [
+        // Kiriman "Pakai di Panel", dan pilihan terakhir yang hasilnya sudah dihapus dari Studio.
+        ...book.presets.filter((p) => !p.source || (p.id === style && !history.some((j) => j.id === p.source))).map((p) => ({ mine: () => p.id, node: picture('setelan', p.id, ''), name: p.name, get: async () => p.id })),
+        ...history.map((job) => ({ mine: () => book.presets.find((p) => p.source === job.id)?.id, node: picture('riwayat', job.id, ''), name: when(job.time), get: async () => {
+          const { id, state } = await invoke('produce_style', { job: job.id });
+          take(state);
+          return id;
+        } })),
+      ];
+      const mark = () => {
+        const now = tiles.find((t) => style && t.mine() === style);
+        tiles.forEach((t) => t.button.setAttribute('aria-pressed', t === now));
+        $('sureStyleNote').textContent = now ? `Mengikuti ${now.name}, video ${styleNow().duration} detik.` : 'Belum ada yang dipilih.';
+      };
+      for (const t of tiles) {
+        t.button = hint(el('button', { type: 'button', onclick: () => {
+          error.textContent = '';
+          // Berurutan, supaya klik terakhir yang menang.
+          picking = picking.then(async () => {
+            style = await t.get();
+            mark();
+            await changed();
+          }).catch((e) => void (error.textContent = String(e)));
+        } }, t.node), t.name, 'Pakai wajah, gaya, latar, dan pilihan dari hasil ini.');
+      }
+      $('history').replaceChildren(...tiles.map((t) => t.button));
+      if (!tiles.length) $('history').append(el('p', { className: 'hint', textContent: 'Belum ada hasil 9:16 di Studio. Buat satu dulu di tab Studio.' }));
+      mark();
+      $('history').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      $('history').replaceChildren();
+      error.textContent = String(e);
+    }
+  }
+  /** Gaya yang dipilih, setelah salinannya siap. */
+  async function styleChosen() {
+    await picking;
+    if (!styleNow()) throw 'Klik dulu hasil Studio yang ingin diikuti.';
+    return style;
+  }
   const flowOptions = (value) => book.flows.map((f) => el('option', { value: f.id, textContent: withCredits(f), selected: f.id === value }));
-  const cost = (id) => (presetOf(id)?.duration ?? 0) * PRICE;
+  const cost = (id) => (item(id).seconds || (presetOf(id)?.duration ?? 0)) * PRICE;
+  /** Video asli dari Flow masih tersimpan dan produknya sedang tidak dikerjakan. */
+  const swappable = (p) => p.raw && p.videos.length > 0 && free(p) && !(bound(p.id) && item(p.id).goal !== 'song');
+  /** Pilihan lagu di dialog: `own` berarti pilihan tiap produk dibiarkan. */
+  async function songChoices(own) {
+    const { songs } = await invoke('produce_choices', { songs: book.songs });
+    const [turns, ...rest] = songOptions(songs, 'Bergantian, sesuai Setelan', '');
+    return [...(own ? [el('option', { value: 'own', textContent: 'Sesuai yang diatur di tiap produk' })] : []), turns, ...rest];
+  }
+  const songPicked = () => ($('sureSong').value === 'own' ? null : $('sureSong').value);
+  const started = (state) => {
+    picked.clear();
+    kind = 'active';
+    take(state);
+  };
 
   $('makeRun').onclick = async () => {
-    const ids = products.filter((p) => picked.has(p.id)).map((p) => p.id);
     try {
-      const plan = await invoke('produce_plan', { ids });
-      if (plan.problems.length) return notice(plan.problems.join(' '), 'fail');
-      const again = products.filter((p) => picked.has(p.id) && p.videos.length).length;
-      const text = [
-        `Paling banyak ${plan.credits} kredit Flow.`,
-        plan.review ? 'Gambarnya dibuat dulu dan menunggu persetujuanmu. Kredit baru terpakai setelah disetujui.' : 'Kredit terpakai tanpa menunggu persetujuan gambar.',
+      const open = chosen().filter((p) => !bound(p.id) && p.images.length);
+      const several = open.filter((p) => !imageOf(p));
+      if (several.length) return choose(several, $('makeRun').onclick);
+      const fresh = open.map((p) => [p, imageOf(p)]).filter(([p, i]) => item(p.id).job !== i.job || (item(p.id).pick ?? 0) !== i.index);
+      if (fresh.length) take(await adopt(fresh));
+      const list = chosen();
+      const ids = list.map((p) => p.id);
+      const again = list.filter((p) => p.videos.length).length;
+      const bare = list.filter((p) => !p.images.length && !bound(p.id)).length;
+      const planned = (style) => invoke('produce_plan', { ids, goal: 'video', style });
+      const plan = await planned(bare && book.preset ? book.preset : null);
+      // Belum ada gaya yang dipilih bukan masalah: dipilih di dialognya.
+      if (plan.problems.length && !(bare && !book.preset)) return notice(plan.problems.join(' '), 'fail');
+      $('sureCheck').checked = book.check;
+      let shown = plan;
+      const words = (plan) => [
+        plan.problems.length ? 'Jumlah kreditnya tampil setelah hasil Studio dipilih.' : `Paling banyak ${plan.credits} kredit Flow.`,
+        bare && `${bare === ids.length ? 'Gambarnya' : `${bare} produk belum punya gambar, jadi gambarnya`} dibuat dulu${$('sureCheck').checked ? ' dan menunggu di Periksa gambar. Kreditnya baru terpakai setelah disetujui.' : ', lalu langsung dibuatkan video tanpa berhenti.'}`,
+        bare < ids.length && 'Gambar yang sudah ada langsung dipakai.',
         again && `${again} di antaranya sudah punya video.`,
         'Dikerjakan satu per satu, dan hasilnya tidak diposting otomatis.',
       ].filter(Boolean).join(' ');
-      confirm(`Jalankan ${ids.length} produk?`, text, 'Jalankan', async (flow) => {
-        const state = await invoke('produce_start', { ids, flow, switch: plan.credits && book.flows.length > 1 ? $('sureSwitch').checked : null });
-        picked.clear();
-        kind = 'active';
-        take(state);
-      }, plan.credits);
+      const songs = await songChoices(ids.some((id) => item(id).music));
+      confirm(`Buat video ${ids.length} produk?`, words(plan), 'Buat video', async (flow) => {
+        started(await invoke('produce_start', { ids, goal: 'video', style: bare ? await styleChosen() : null, flow, switch: (plan.credits || bare) && book.flows.length > 1 ? $('sureSwitch').checked : null, music: songPicked(), check: bare ? $('sureCheck').checked : null }));
+      }, plan.credits || (bare ? PRICE : 0), songs);
+      $('sureCheckLabel').hidden = !bare;
+      $('sureCheck').onchange = () => ($('sureText').textContent = words(shown));
+      if (bare) await showStyles(async () => {
+        const next = await planned(style);
+        if (next.problems.length) throw next.problems.join(' ');
+        $('sureText').textContent = words((shown = next));
+        confirmNeed(next.credits);
+      });
     } catch (error) {
       notice(String(error), 'fail');
     }
   };
+  $('makeDraw').onclick = async () => {
+    const list = chosen();
+    const ids = list.map((p) => p.id);
+    try {
+      const plan = await invoke('produce_plan', { ids, goal: 'image', style: book.preset || null });
+      if (plan.problems.length && book.preset) return notice(plan.problems.join(' '), 'fail');
+      const again = list.filter((p) => p.images.length).length;
+      const text = [
+        'Dikerjakan satu per satu. Tidak memakai kredit Flow.',
+        plan.review ? 'Hasilnya menunggu di Periksa gambar.' : 'Hasilnya langsung masuk ke Siap dibuat video.',
+        again && `${again} di antaranya sudah punya gambar. Gambar lamanya tetap ada di Rupa Studio.`,
+      ].filter(Boolean).join(' ');
+      confirm(`Buat gambar ${ids.length} produk?`, text, 'Buat gambar', async () => started(await invoke('produce_start', { ids, goal: 'image', style: await styleChosen() })));
+      await showStyles(async () => {});
+    } catch (error) {
+      notice(String(error), 'fail');
+    }
+  };
+  $('makeSong').onclick = async () => {
+    const ids = chosen().map((p) => p.id);
+    try {
+      const plan = await invoke('produce_plan', { ids, goal: 'song' });
+      if (plan.problems.length) return notice(plan.problems.join(' '), 'fail');
+      confirm(`Ganti lagu ${ids.length} video?`, 'Lagunya dipasang ke video asli dari Flow, tanpa kredit. Hasilnya menjadi file baru, dan video lamanya tidak dihapus.', 'Ganti lagu',
+        async () => started(await invoke('produce_start', { ids, goal: 'song', music: songPicked() })), 0, await songChoices(false));
+    } catch (error) {
+      notice(String(error), 'fail');
+    }
+  };
+  $('makeYes').onclick = () => {
+    const list = chosen();
+    const credits = list.reduce((sum, p) => sum + costNow(p), 0);
+    if (!credits) return decide(list, 'approve');
+    confirm(`Setujui ${list.length} gambar?`, `Videonya langsung dibuat di Flow, paling banyak ${credits} kredit.`, 'Setujui', () => decide(list, 'approve'));
+  };
+  $('makeRedo').onclick = () => decide(chosen(), 'redraw');
+  $('sureDialog').addEventListener('close', () => stopSong());
 
   async function review(p) {
     const box = $('reviewDialog');
@@ -290,7 +554,9 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
     const frame = $('reviewFrame');
     frame.replaceChildren(el('p', { className: 'hint', textContent: 'Memuat gambar…' }));
     const yes = box.querySelector('button[value=ok]');
-    yes.lastElementChild.textContent = `Setujui (${cost(p.id)} kredit${book.flows.length > 1 ? `, ${flowOf(p.id)?.name}` : ''})`;
+    const free = !costNow(p);
+    yes.lastElementChild.textContent = free ? 'Setujui' : `Setujui (${cost(p.id)} kredit${book.flows.length > 1 ? `, ${flowOf(p.id)?.name}` : ''})`;
+    hint(yes, 'Setujui', free ? 'Masuk ke Siap dibuat video. Belum memakai kredit.' : 'Lanjut membuat videonya di Flow dengan gambar ini.');
     $('reviewAgain').onclick = async () => {
       box.close();
       await ask('produce_act', { id: p.id, action: 'redraw' });
@@ -314,15 +580,13 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
     const { songs } = await invoke('produce_choices', { songs: book.songs });
     const box = $('tuneDialog');
     box.querySelector('h2').textContent = `Atur ${p.code}`;
-    $('tunePreset').replaceChildren(el('option', { value: '', textContent: 'Setelan bawaan' }), ...book.presets.map((s) => el('option', { value: s.id, textContent: `${s.name}, ${s.duration} detik`, selected: s.id === it.preset })));
     $('tuneMusic').replaceChildren(...songOptions(songs, 'Bergantian, sesuai Setelan', it.music));
     $('tuneFlow').replaceChildren(...flowOptions(flowOf(p.id)?.id));
     $('tuneFlow').disabled = bound(p.id);
     submit(box, async () => {
-      const [preset, music] = [$('tunePreset').value, $('tuneMusic').value];
+      const music = $('tuneMusic').value;
       const flow = bound(p.id) || $('tuneFlow').value === flowOf(p.id)?.id ? null : $('tuneFlow').value;
-      // Setelan yang tidak diganti tidak dikirim, supaya gambar yang sudah jadi tidak dibuat ulang.
-      take(await invoke('produce_item', { id: p.id, preset: preset === (it.preset ?? '') ? null : preset, music, flow }));
+      take(await invoke('produce_item', { id: p.id, preset: null, music, flow }));
     });
   }
 
@@ -389,23 +653,23 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
     else $('songsNote').textContent = folder ? 'Tidak ada MP3 di folder ini.' : 'Pilih folder berisi MP3 dulu.';
     return folders;
   }
-  function drawPresets(chosen) {
-    $('presets').replaceChildren(...book.presets.map((p) => {
-      const radio = el('input', { type: 'radio', name: 'preset', value: p.id, checked: p.id === chosen });
-      return el('div', { className: 'preset' }, el('label', {}, radio, picture('setelan', p.id, ''), el('span', { textContent: `${p.name}, ${p.duration} detik` })), act(`Hapus ${p.name}`, 'trash', 'Hapus setelan ini dari panel. Hasil di Rupa Studio tetap ada.', async () => {
-        try {
-          take(await invoke('produce_delete_preset', { id: p.id }));
-          drawPresets(book.preset);
-        } catch (error) {
-          $('setupDialog').querySelector('form > .error').textContent = String(error);
-        }
-      }));
-    }));
+  /** Kiriman "Pakai di Panel" menetap sampai dihapus; salinan hasil Studio dibersihkan sendiri. */
+  function drawPresets() {
+    const sent = book.presets.filter((p) => !p.source);
+    $('sentPresets').hidden = !sent.length;
+    $('presets').replaceChildren(...sent.map((p) => el('div', { className: 'preset' }, picture('setelan', p.id, ''), el('span', { textContent: `${p.name}, ${p.duration} detik` }), act(`Hapus ${p.name}`, 'trash', 'Hapus kiriman ini dari panel. Rupa Studio tidak berubah.', async () => {
+      try {
+        take(await invoke('produce_delete_preset', { id: p.id }));
+        drawPresets();
+      } catch (error) {
+        $('setupDialog').querySelector('form > .error').textContent = String(error);
+      }
+    }))));
   }
   $('makeSetup').onclick = async () => {
     try {
       folder = book.songs;
-      drawPresets(book.preset);
+      drawPresets();
       const folders = await fillSongs(book.rotation);
       const names = [...new Set([...folders, book.target].filter(Boolean))].filter((n) => n !== today);
       $('makeTarget').replaceChildren(el('option', { value: '', textContent: `Sesuai tanggal (hari ini ${today})` }), ...names.map((n) => el('option', { value: n, textContent: n, selected: n === book.target })));
@@ -414,8 +678,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
       $('makeSwitch').checked = book.switch;
       $('makeSwitch').parentElement.hidden = book.flows.length < 2;
       submit($('setupDialog'), async () => {
-        const preset = $('presets').querySelector('input:checked')?.value ?? '';
-        take(await invoke('produce_options', { options: { preset, songs: folder, rotation: [...ticked], target: $('makeTarget').value, review: $('makeReview').checked, hidden: $('makeHidden').checked, switch: $('makeSwitch').checked } }));
+        take(await invoke('produce_options', { options: { songs: folder, rotation: [...ticked], target: $('makeTarget').value, review: $('makeReview').checked, hidden: $('makeHidden').checked, switch: $('makeSwitch').checked } }));
       });
     } catch (error) {
       notice(String(error), 'fail');
@@ -426,35 +689,6 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
     if (!chosen) return;
     folder = chosen;
     await fillSongs([]);
-  };
-
-  // Setelan baru disalin dari hasil di Rupa Studio, jadi semua pilihannya sama persis dengan yang pernah dipakai.
-  $('presetNew').onclick = async () => {
-    const box = $('presetDialog');
-    const error = box.querySelector('form > .error');
-    let chosen = '';
-    $('presetName').value = '';
-    $('history').replaceChildren();
-    submit(box, async () => {
-      if (!chosen) throw 'Klik satu gambar dulu.';
-      const known = book.presets.map((p) => p.id);
-      const before = $('presets').querySelector('input:checked')?.value;
-      take(await invoke('produce_add_preset', { job: chosen, name: $('presetName').value }));
-      drawPresets(before ?? book.presets.find((p) => !known.includes(p.id))?.id);
-    });
-    try {
-      const history = await invoke('produce_history');
-      $('history').replaceChildren(...history.map((job) => {
-        const button = el('button', { type: 'button', onclick: () => {
-          chosen = job.id;
-          $('history').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b === button));
-        } }, picture('riwayat', job.id, ''));
-        return hint(button, new Date(job.time).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), 'Pakai wajah, gaya, latar, dan pilihan dari hasil ini.');
-      }));
-      if (!history.length) error.textContent = 'Belum ada hasil 9:16 di Rupa Studio.';
-    } catch (e) {
-      error.textContent = String(e);
-    }
   };
 
   // ---------- Akun Flow ----------
@@ -529,8 +763,9 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
   window.addEventListener('focus', () => watchStudio().catch(() => {}));
 
   // ---------- Tombol ----------
-  const filters = Object.fromEntries([['todo', 'Belum ada video'], ['active', 'Antrean'], ['done', 'Selesai'], ['all', 'Semua']].map(([name, label]) => {
+  const filters = Object.fromEntries([['bare', 'Belum ada gambar'], ['check', 'Periksa gambar'], ['ready', 'Siap dibuat video'], ['active', 'Antrean'], ['done', 'Selesai'], ['all', 'Semua']].map(([name, label]) => {
     const button = el('button', { type: 'button', onclick: () => {
+      if (kind !== name) picked.clear();
       kind = name;
       draw();
     } }, label, el('b'));
@@ -540,7 +775,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
   $('makeSearch').oninput = draw;
   $('makeReload').onclick = () => load();
   $('makeAll').onclick = () => {
-    list().filter(free).forEach((p) => picked.add(p.id));
+    list().filter(tickable).forEach((p) => picked.add(p.id));
     showBar();
   };
   $('makeNone').onclick = () => {
@@ -551,7 +786,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
     $('makeText').textContent = 'Menghentikan…';
     ask('produce_stop');
   };
-  $('makeResume').onclick = () => ask('produce_start', { ids: [] });
+  $('makeResume').onclick = () => ask('produce_start', { ids: [], goal: 'video' });
   $('makeFlow').onclick = () => ask('produce_flow', { id: null });
   $('makeLock').onclick = () => ask('produce_lock', { on: true });
 
@@ -562,9 +797,9 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
     if (!sent) return;
     if (sent.added.length) {
       take(sent.state);
-      if ($('setupDialog').open) drawPresets(book.preset);
+      if ($('setupDialog').open) drawPresets();
       const last = sent.added.at(-1);
-      notice(last.chosen ? `Setelan ${last.name} dari Rupa Studio masuk dan menjadi bawaan. Bisa diganti di Setelan.` : `Setelan ${last.name} dari Rupa Studio masuk. Bawaannya belum diganti karena antrean masih memakai yang lama; pilih di Setelan.`, 'ok');
+      notice(last.chosen ? `${last.name} dari Rupa Studio masuk, dan sudah terpilih saat Buat gambar.` : `${last.name} dari Rupa Studio masuk. Pilih saat Buat gambar.`, 'ok');
     }
     // Dicoba lagi tiap beberapa detik, jadi galat yang sama hanya dikabarkan sekali.
     const errors = sent.errors.join(' ');
@@ -616,7 +851,7 @@ export function createProduce({ el, icon, hint, notice, submit, menu, studio, co
       picked.clear();
       ready.forEach((p) => picked.add(p.id));
       $('makeSearch').value = '';
-      kind = ['todo', 'done', 'active'].find((name) => chosen.every(kinds[name])) ?? 'all';
+      kind = ['bare', 'ready', 'done', 'active'].find((name) => chosen.every(kinds[name])) ?? 'all';
       draw();
       $('makes').querySelector('li:has(.tick:checked)')?.scrollIntoView({ block: 'nearest' });
       if (ready.length < chosen.length) notice(`${chosen.length - ready.length} produk tidak dicentang karena sedang dikerjakan.`, 'fail');

@@ -101,7 +101,7 @@
       <div class="bar">
         <input id="makeSearch" type="search" placeholder="Cari produk" aria-label="Cari produk">
         <button id="makeAccount" data-icon="globe" aria-haspopup="menu"><span></span><b></b></button>
-        <button id="makeSetup" data-icon="image" aria-label="Setelan" data-tip="Wajah, gaya, latar, lagu, dan folder tujuan.">Setelan</button>
+        <button id="makeSetup" data-icon="image" aria-label="Setelan" data-tip="Lagu, folder tujuan, dan pemeriksaan gambar.">Setelan</button>
         <button id="makeReload" class="only" data-icon="arrows-clockwise" aria-label="Muat ulang" data-tip="Baca lagi daftar produk dari Rupa Studio."></button>
       </div>
       <div id="makeFilter" class="chips" role="group" aria-label="Saring produk"></div>
@@ -109,10 +109,14 @@
       <p id="makeError" class="error" role="alert"></p>
       <div id="makeBar" class="bar" hidden>
         <strong id="makeCount"></strong>
-        <button id="makeRun" class="main" data-icon="play" aria-label="Jalankan" data-tip="Buat video untuk produk yang dicentang. Jumlah kreditnya ditampilkan dulu.">Jalankan</button>
+        <button id="makeRun" class="main" data-icon="film-strip" aria-label="Buat video" data-tip="Buat video untuk produk yang dicentang. Jumlah kreditnya ditampilkan dulu.">Buat video</button>
+        <button id="makeDraw" data-icon="image" aria-label="Buat gambar" data-tip="Buat gambar baru satu per satu untuk produk yang dicentang. Tidak memakai kredit Flow.">Buat gambar</button>
+        <button id="makeSong" data-icon="speaker-high" aria-label="Ganti lagu" data-tip="Pasang lagu lain ke video Flow yang tersimpan. Tanpa kredit, dan video lamanya tidak ditimpa.">Ganti lagu</button>
+        <button id="makeYes" class="main" data-icon="check" aria-label="Setujui" data-tip="Setujui gambar yang dicentang.">Setujui</button>
+        <button id="makeRedo" data-icon="arrows-clockwise" aria-label="Buat ulang" data-tip="Minta gambar baru untuk yang dicentang. Tidak memakai kredit Flow.">Buat ulang</button>
         <span class="grow"></span>
         <button id="makeAll" data-icon="check-square" aria-label="Pilih semua" data-tip="Centang semua produk yang sedang tampil.">Semua</button>
-        <button id="makeNone" data-icon="x" aria-label="Batal pilih" data-tip="Hapus semua centang.">Batal</button>
+        <button id="makeNone" class="only" data-icon="x" aria-label="Batal pilih" data-tip="Hapus semua centang."></button>
       </div>
       <ol id="makes" aria-label="Produk dari Rupa Studio"></ol>
     </div>
@@ -207,10 +211,13 @@
 
 <dialog id="sureDialog"><form method="dialog">
   <h2></h2>
+  <div id="sureStyle"><p class="hint">Klik hasil Studio yang wajah, gaya, dan latarnya ingin diikuti. Produknya diganti otomatis.</p><div id="history" role="group" aria-label="Riwayat Studio"></div><p id="sureStyleNote" class="hint" aria-live="polite"></p></div>
+  <label class="tickline" id="sureCheckLabel"><input id="sureCheck" type="checkbox"> <span>Periksa gambarnya dulu sebelum dibuat video</span></label>
   <p id="sureText"></p>
   <label id="sureFlowLabel">Buat videonya di akun Flow <select id="sureFlow"></select></label>
   <label class="tickline" id="sureSwitchLabel"><input id="sureSwitch" type="checkbox"> <span>Pindah ke akun lain bila kreditnya habis</span></label>
   <p class="hint" id="sureCredits"></p>
+  <div id="sureSongLine"><label>Lagu <select id="sureSong"></select></label><button type="button" id="sureListen"></button></div>
   <p class="error" role="alert"></p>
   <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menjalankan.">Batal</button><button class="main" value="ok" data-icon="check"><span></span></button></div>
 </form></dialog>
@@ -223,6 +230,13 @@
   <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan akun Flow ini.">Simpan</button></div>
 </form></dialog>
 
+<dialog id="pickDialog"><form method="dialog">
+  <h2>Pilih gambar</h2>
+  <div id="pickList"></div>
+  <p class="error" role="alert"></p>
+  <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa memilih.">Batal</button><button class="main" value="ok" data-icon="check" aria-label="Pakai" data-tip="Pakai gambar ini untuk videonya.">Pakai</button></div>
+</form></dialog>
+
 <dialog id="reviewDialog"><form method="dialog">
   <h2></h2>
   <div id="reviewFrame"></div>
@@ -232,7 +246,6 @@
 
 <dialog id="tuneDialog"><form method="dialog">
   <h2></h2>
-  <label>Setelan gambar <select id="tunePreset"></select></label>
   <label>Lagu <select id="tuneMusic"></select></label>
   <label>Akun Flow <select id="tuneFlow"></select></label>
   <p class="hint">Mengganti setelan membuat gambarnya dibuat ulang.</p>
@@ -242,27 +255,17 @@
 
 <dialog id="setupDialog"><form method="dialog">
   <h2>Setelan produksi</h2>
-  <div class="bar"><strong>Setelan gambar bawaan</strong><span class="grow"></span><button type="button" id="presetNew" data-icon="plus" aria-label="Ambil dari Studio" data-tip="Salin wajah, gaya, latar, dan pilihan dari satu hasil di Rupa Studio. Tanpa membuat gambar dulu, klik Pakai di Panel di tab Studio.">Ambil dari Studio</button></div>
-  <div id="presets"></div>
+  <div id="sentPresets"><strong>Kiriman Pakai di Panel</strong><div id="presets"></div></div>
   <div class="bar"><strong>Folder lagu</strong><span id="makeSongs" class="hint"></span><span class="grow"></span><button type="button" id="songsPick" data-icon="folder-open" aria-label="Pilih folder lagu" data-tip="Folder berisi MP3. Videonya memakai bagian awal lagu, sepanjang durasi video.">Pilih</button></div>
   <p id="songsNote" class="hint" aria-live="polite"></p>
   <div id="songList" role="group" aria-label="Lagu yang dipakai bergantian"></div>
   <label>Simpan video ke subfolder <select id="makeTarget"></select></label>
-  <label class="tickline"><input id="makeReview" type="checkbox"> <span>Periksa gambar dulu sebelum kredit Flow terpakai</span></label>
+  <label class="tickline"><input id="makeReview" type="checkbox"> <span>Periksa dulu hasil Buat gambar sebelum masuk Siap dibuat video</span></label>
   <label class="tickline"><input id="makeHidden" type="checkbox"> <span>Sembunyikan jendela Flow selama bekerja</span></label>
   <p class="hint">Jendelanya muncul sendiri bila perlu login atau verifikasi. Bisa juga dilihat lewat Buka Flow.</p>
   <label class="tickline"><input id="makeSwitch" type="checkbox"> <span>Pindah ke akun Flow lain bila kreditnya habis</span></label>
   <p class="error" role="alert"></p>
   <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan setelan ini.">Simpan</button></div>
-</form></dialog>
-
-<dialog id="presetDialog"><form method="dialog">
-  <h2>Ambil setelan dari Rupa Studio</h2>
-  <p class="hint">Klik hasil yang wajah, gaya, dan latarnya ingin dipakai lagi. Produknya diganti otomatis.</p>
-  <div id="history"></div>
-  <label>Nama setelan <input id="presetName" spellcheck="false" placeholder="Misalnya Balkon pagi"></label>
-  <p class="error" role="alert"></p>
-  <div class="bar end"><button value="cancel" formnovalidate data-icon="x" aria-label="Batal" data-tip="Tutup tanpa menyimpan.">Batal</button><button class="main" value="ok" data-icon="floppy-disk" aria-label="Simpan" data-tip="Simpan sebagai setelan.">Simpan</button></div>
 </form></dialog>
 
 <dialog id="postDialog"><form method="dialog">

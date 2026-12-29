@@ -1,0 +1,31 @@
+/* Warna Panel Posting, sama dengan app/ui/style.css. Tanpa data-panel, file lain memakai warna cadangannya. */
+:root[data-panel] {
+  color-scheme: light;
+  --p-well: light-dark(#f5f6f8, #17191d);
+  --p-card: light-dark(#fff, #202329);
+  --p-text: light-dark(#1c1f24, #e8eaee);
+  --p-dim: light-dark(#5a616d, #a2a9b5);
+  --p-line: light-dark(#d9dce2, #363b44);
+  --p-accent: light-dark(#1b5fd0, #6ea4ff);
+  --p-fill: #1b5fd0;
+  --p-accent-line: color-mix(in srgb, var(--p-accent) 45%, var(--p-line));
+  --p-tint: color-mix(in srgb, var(--p-accent) 12%, var(--p-card));
+  --p-track: light-dark(#d9dce2, #424854);
+  --p-red: light-dark(#b3261e, #ff8a80);
+  --p-green: light-dark(#1b7a3d, #6fd390);
+  --p-amber: light-dark(#8a5a00, #f0bd5a);
+  --p-red-soft: color-mix(in srgb, var(--p-red) 14%, var(--p-card));
+  --p-red-line: color-mix(in srgb, var(--p-red) 40%, var(--p-line));
+  --p-green-soft: color-mix(in srgb, var(--p-green) 16%, var(--p-card));
+  --p-amber-soft: color-mix(in srgb, var(--p-amber) 16%, var(--p-card));
+  --p-blue-soft: color-mix(in srgb, var(--p-accent) 18%, var(--p-card));
+  --v: var(--p-accent);
+  --line: var(--p-line);
+  --soft: var(--p-tint);
+}
+:root[data-panel="dark"] { color-scheme: dark; }
+[data-panel] .logo i, [data-panel] .toggle input::before { background: #fff; }
+/* Gambar hiasan kanvas digeser dari ungu ke biru. */
+[data-panel] #empty svg { filter: hue-rotate(-38deg); }
+[data-panel="dark"] #empty svg { filter: hue-rotate(-38deg) brightness(.8); }
+[data-panel] dialog::backdrop { background: #0008; }

@@ -14,7 +14,7 @@
 }
 #pages a {
   border-color: transparent;
-  color: #646077;
+  color: var(--p-dim, #646077);
 }
 #pages [aria-current] {
   color: var(--v);
@@ -39,7 +39,7 @@
 #savedCount {
   display: inline-block;
   vertical-align: middle;
-  background: #ebe5fc;
+  background: var(--p-tint, #ebe5fc);
   color: var(--v);
   padding: 4px 9px;
   border-radius: 12px;
@@ -47,17 +47,17 @@
 }
 #addPrompt,
 #commitPrompt {
-  background: var(--v);
+  background: var(--p-fill, var(--v));
   color: white;
   border: 0;
   padding: 11px 16px;
 }
 #addPrompt:hover,
 #commitPrompt:hover {
-  background: #582bc4 !important;
+  background: var(--p-fill, #582bc4) !important;
 }
 .library-body {
-  background: white;
+  background: var(--p-card, white);
   display: grid;
   grid-template-columns: minmax(280px, 31%) 1fr;
   border: 1px solid var(--line);
@@ -79,7 +79,7 @@
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  color: #746b89;
+  color: var(--p-dim, #746b89);
 }
 .search-box:focus-within {
   border-color: var(--v);
@@ -90,7 +90,7 @@
   outline: none;
   flex: 1;
   font-weight: 400;
-  color: #252333;
+  color: var(--p-text, #252333);
 }
 #savedList,
 #savedText {
@@ -118,7 +118,7 @@
 #savedList [aria-pressed="true"] {
   background: var(--soft);
   color: var(--v);
-  border-color: #e4dbff;
+  border-color: var(--p-line, #e4dbff);
 }
 #libraryEmpty {
   display: flex;
@@ -154,7 +154,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.75;
-  color: #363247;
+  color: var(--p-text, #363247);
   font-size: 15px;
 }
 .prompt-controls {
@@ -163,7 +163,7 @@
   border-top: 1px solid var(--line);
 }
 #deleteSaved {
-  color: #bd353b;
+  color: var(--p-red, #bd353b);
 }
 #promptDialog {
   width: min(640px, 94vw);
@@ -183,7 +183,7 @@
   display: none;
 }
 #editorError {
-  color: #ad3035;
+  color: var(--p-red, #ad3035);
 }
 #savedNotice {
   position: fixed;

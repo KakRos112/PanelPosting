@@ -3,7 +3,7 @@
 use crate::store::Content;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use std::time::Duration;
 
@@ -100,6 +100,21 @@ impl Form {
     }
 }
 
+/// Mengenali kiriman baru di kotak masuk Shopee, yang diurutkan dari yang terbaru.
+#[derive(Default)]
+pub struct Arrivals(Option<BTreeSet<String>>);
+
+impl Arrivals {
+    /// Isi pertama hanya dicatat. Menghapus produk teratas tidak dianggap kiriman baru.
+    pub fn is_new(&mut self, list: &Value) -> bool {
+        let Some(items) = list.as_array() else { return false };
+        let ids: Vec<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
+        let new = self.0.as_ref().is_some_and(|seen| ids.first().is_some_and(|id| !seen.contains(*id)));
+        self.0.get_or_insert_default().extend(ids.into_iter().map(String::from));
+        new
+    }
+}
+
 pub fn fetch() -> Result<BTreeMap<String, Product>, String> {
     let list = get(port(), "/api/shopee/products")?;
     list.as_array().map(|items| products(items)).ok_or_else(|| "Data Rupa Studio tidak dikenali.".into())
@@ -144,6 +159,18 @@ mod tests {
         assert_eq!((c.caption.as_str(), c.link.as_str()), ("Cek https://s.shopee.co.id/a ya", ""));
         assert_eq!(split("Teks saja", "l"), Content { caption: "Teks saja".into(), link: "l".into(), ..Default::default() });
         assert_eq!(split("", ""), Content::default());
+    }
+
+    #[test]
+    fn only_new_deliveries_are_noticed() {
+        let mut seen = Arrivals::default();
+        assert!(!seen.is_new(&json!([{"id":"b"},{"id":"a"}])));
+        assert!(!seen.is_new(&json!([{"id":"b"},{"id":"a"}])));
+        assert!(seen.is_new(&json!([{"id":"c"},{"id":"b"},{"id":"a"}])));
+        assert!(!seen.is_new(&json!([{"id":"b"},{"id":"a"}])));
+        let mut empty = Arrivals::default();
+        assert!(!empty.is_new(&json!([])));
+        assert!(empty.is_new(&json!([{"id":"a"}])));
     }
 
     #[test]

@@ -9,8 +9,10 @@ export function createStudio({ icon, hint, notice, presetSent, makeVideos, posts
   let frame = null;
   const listeners = [];
   const address = () => `http://127.0.0.1:${now.port}`;
+  const night = matchMedia('(prefers-color-scheme: dark)');
+  const theme = () => document.documentElement.dataset.theme || (night.matches ? 'dark' : 'light');
   let told = '';
-  const tell = () => frame?.contentWindow?.postMessage({ studioShown: open && !document.hidden }, address());
+  const tell = () => frame?.contentWindow?.postMessage({ studioShown: open && !document.hidden, theme: theme() }, address());
   /** Status posting dikirim saat halamannya baru dimuat atau isinya berubah. */
   function tellPosts(fresh = false) {
     if (!frame || !open) return;
@@ -40,7 +42,7 @@ export function createStudio({ icon, hint, notice, presetSent, makeVideos, posts
         tell();
         tellPosts(true);
       };
-      frame.src = `${address()}/`;
+      frame.src = `${address()}/?tema=${theme()}`;
       $('studioPane').append(frame);
     }
   }
@@ -71,6 +73,8 @@ export function createStudio({ icon, hint, notice, presetSent, makeVideos, posts
     if (Array.isArray(event.data.videos)) makeVideos(event.data.videos.map(String));
   });
   document.addEventListener('visibilitychange', tell);
+  new MutationObserver(tell).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+  night.addEventListener('change', tell);
   setInterval(() => {
     tellPosts();
     if (now.state === 'start' || (wanted && !document.hidden)) check().catch(() => {});

@@ -11,8 +11,8 @@
   font:
     14px "Segoe UI",
     sans-serif;
-  color: #232235;
-  background: #f6f6fa;
+  color: var(--p-text, #232235);
+  background: var(--p-well, #f6f6fa);
 }
 body,
 h2,
@@ -36,7 +36,7 @@ a,
 header {
   padding: 0 3%;
   height: 68px;
-  background: white;
+  background: var(--p-card, white);
   border-bottom: 1px solid var(--line);
   font-size: 22px;
   letter-spacing: -0.9px;
@@ -44,13 +44,13 @@ header {
 .logo {
   display: grid;
   place-items: center;
-  background: linear-gradient(140deg, #946afa, #5930d3);
+  background: linear-gradient(140deg, var(--p-fill, #946afa), var(--p-fill, #5930d3));
   width: 37px;
   height: 37px;
   border-radius: 12px;
 }
 .logo i {
-  background: white;
+  background: var(--p-card, white);
   width: 25px;
   height: 25px;
 }
@@ -75,8 +75,8 @@ input,
 textarea {
   font: inherit;
   color: inherit;
-  background: white;
-  border: 1px solid #dedde8;
+  background: var(--p-card, white);
+  border: 1px solid var(--p-line, #dedde8);
   border-radius: 9px;
   padding: 9px 12px;
   min-width: 0;
@@ -96,7 +96,7 @@ a:hover,
 .over {
   background: var(--soft) !important;
   color: var(--v);
-  border-color: #ab95f1 !important;
+  border-color: var(--p-accent-line, #ab95f1) !important;
 }
 button:disabled {
   opacity: 0.48;
@@ -104,7 +104,7 @@ button:disabled {
 }
 #status {
   border: 0;
-  color: #747185;
+  color: var(--p-dim, #747185);
   margin-right: 8px;
   font-weight: 500;
 }
@@ -117,14 +117,14 @@ button:disabled {
 }
 #status.ok:before {
   background: #20b582;
-  box-shadow: 0 0 0 4px #e3faf2;
+  box-shadow: 0 0 0 4px var(--p-green-soft, #e3faf2);
 }
 #settingsNav, #githubNav {
   width: 37px;
   height: 37px;
   padding: 0;
   flex: none;
-  color: #646077;
+  color: var(--p-dim, #646077);
 }
 #settingsNav i, #githubNav i {
   width: 20px;
@@ -134,7 +134,7 @@ button:disabled {
 #settingsNav[aria-current="page"] {
   color: var(--v);
   background: var(--soft);
-  border-color: #cfc0fc;
+  border-color: var(--p-accent-line, #cfc0fc);
 }
 main {
   display: grid;
@@ -149,7 +149,7 @@ main {
 form,
 .panel,
 dialog {
-  background: white;
+  background: var(--p-card, white);
   border: 1px solid var(--line);
   border-radius: 18px;
   box-shadow: 0 2px 4px #1d133405;
@@ -188,7 +188,7 @@ h2 > i,
 }
 h2 button {
   padding: 6px 10px;
-  color: #626077;
+  color: var(--p-dim, #626077);
   font-size: 12px;
 }
 form h2 button {
@@ -211,7 +211,7 @@ section,
   font-weight: 600;
 }
 small {
-  color: #898697;
+  color: var(--p-dim, #898697);
   font-size: 12px;
   font-weight: 400;
   margin-left: 4px;
@@ -219,8 +219,8 @@ small {
 }
 .drop,
 .slot {
-  background: #fbfaff;
-  border: 1.5px dashed #cdc6e3;
+  background: var(--p-well, #fbfaff);
+  border: 1.5px dashed var(--p-line, #cdc6e3);
   border-radius: 11px;
   position: relative;
   cursor: pointer;
@@ -229,7 +229,7 @@ small {
   justify-content: center;
   flex-direction: column;
   gap: 6px;
-  color: #726987;
+  color: var(--p-dim, #726987);
   overflow: hidden;
   padding: 0;
 }
@@ -243,7 +243,7 @@ small {
 .drop i {
   width: 25px;
   height: 25px;
-  color: #8661df;
+  color: var(--p-accent, #8661df);
 }
 .slots {
   display: grid;
@@ -253,7 +253,7 @@ small {
 }
 .slot {
   height: 64px;
-  color: #978caf;
+  color: var(--p-dim, #978caf);
 }
 .drop img,
 .slot img {
@@ -286,12 +286,12 @@ hr {
   height: 36px;
   font-weight: 500;
   gap: 5px;
-  color: #5f5b70;
+  color: var(--p-dim, #5f5b70);
 }
 .choices .on,
 #thumbs .on {
   background: var(--soft);
-  border-color: #9472f0;
+  border-color: var(--p-accent-line, #9472f0);
   color: var(--v);
   font-weight: 600;
 }
@@ -333,7 +333,7 @@ footer {
 .toggle input {
   margin: 0 0 0 auto;
   appearance: none;
-  background: #ccc9d5;
+  background: var(--p-track, #ccc9d5);
   padding: 3px;
   width: 40px;
   border: none;
@@ -345,11 +345,11 @@ footer {
   display: block;
   width: 17px;
   height: 17px;
-  background: white;
+  background: var(--p-card, white);
   border-radius: 50%;
 }
 .toggle input:checked {
-  background: var(--v);
+  background: var(--p-fill, var(--v));
 }
 .toggle input:checked:before {
   transform: translateX(17px);
@@ -368,14 +368,14 @@ footer {
 .studio-actions .primary {
   flex: 1 1 205px;
 }
-#promptOnly, #sendPanel {
+#promptOnly {
   flex: 1 1 170px;
   color: var(--v);
   background: var(--soft);
-  border-color: #cfc0fc;
+  border-color: var(--p-accent-line, #cfc0fc);
 }
 .primary {
-  background: linear-gradient(105deg, #8056ee, #6036d5);
+  background: linear-gradient(105deg, var(--p-fill, #8056ee), var(--p-fill, #6036d5));
   color: white;
   width: 100%;
   font-size: 15px;
@@ -384,7 +384,7 @@ footer {
   box-shadow: 0 4px 10px #7046dd25;
 }
 .primary:hover {
-  background: #6036d5 !important;
+  background: var(--p-fill, #6036d5) !important;
   color: white;
 }
 article {
@@ -409,14 +409,14 @@ article {
   display: grid;
   place-items: center;
   background:
-    radial-gradient(#dedcec 0.85px, transparent 1px) 0 0/17px 17px,
-    #faf9fd;
+    radial-gradient(var(--p-track, #dedcec) 0.85px, transparent 1px) 0 0/17px 17px,
+    var(--p-well, #faf9fd);
   overflow: hidden;
-  border: 1px solid #eeecf6;
+  border: 1px solid var(--p-line, #eeecf6);
 }
 #empty {
   text-align: center;
-  background: radial-gradient(ellipse, #faf9fd 50%, transparent 72%);
+  background: radial-gradient(ellipse, var(--p-well, #faf9fd) 50%, transparent 72%);
   padding: 20px;
 }
 h3 {
@@ -426,7 +426,7 @@ h3 {
 p,
 #prompt {
   line-height: 1.6;
-  color: #777489;
+  color: var(--p-dim, #777489);
 }
 #preview {
   position: absolute;
@@ -440,7 +440,7 @@ p,
   padding: 10px 14px;
   box-shadow: 0 6px 22px #38256912;
   border: 1px solid var(--line);
-  background: white;
+  background: var(--p-card, white);
   border-radius: 12px;
   font-size: 13px;
 }
@@ -463,29 +463,29 @@ p,
   height: 76px;
   border-radius: 50%;
   color: var(--v);
-  background: #f0ebff;
+  background: var(--p-tint, #f0ebff);
 }
 .spinner::before {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 4px solid #e0d7fd;
+  border: 4px solid var(--p-line, #e0d7fd);
   border-top-color: var(--v);
-  border-right-color: #ab8aff;
+  border-right-color: var(--p-accent-line, #ab8aff);
   animation: spin 1.1s linear infinite;
 }
 .spinner i { width: 43%; height: 43%; }
 .compact .spinner { width: 34px; height: 34px; }
 .compact .spinner::before { border-width: 2px; }
-.progress-info div { margin-top: 5px; color: #736d85; }
+.progress-info div { margin-top: 5px; color: var(--p-dim, #736d85); }
 #progress:not(.compact) #stage { font-size: 17px; }
 #elapsed { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--v); margin-left: 4px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner::before { animation: none; } }
 #error {
   padding: 10px;
-  color: #aa3838;
+  color: var(--p-red, #aa3838);
   overflow: auto;
   max-height: 110px;
   overflow-wrap: anywhere;
@@ -502,11 +502,11 @@ p,
 #identity legend {font-size:13px;font-weight:600;padding:0 5px}
 #identity .toggle {margin:7px 0;font-weight:500}
 #identity .toggle input {flex-shrink:0}
-#identity small, #identityReport {display:block;margin:8px 0 0;font-size:12px;line-height:1.45;color:#69647e}
+#identity small, #identityReport {display:block;margin:8px 0 0;font-size:12px;line-height:1.45;color:var(--p-dim, #69647e)}
 #resultLocation {
   display:flex;align-items:center;gap:8px;
   margin-top:10px;padding:5px 6px 5px 12px;
-  border-radius:10px;background:#f7f6fb;color:#625c76;
+  border-radius:10px;background:var(--p-well, #f7f6fb);color:var(--p-dim, #625c76);
 }
 #resultLocation > i {flex:none;color:var(--v)}
 #resultPath {flex:1;min-width:0;padding:4px 0;border:none;background:transparent;font-size:12px;text-overflow:ellipsis}
@@ -637,7 +637,7 @@ dialog::backdrop {
 .drop[aria-pressed="true"], .slot[aria-pressed="true"] {
   outline: 2px solid var(--v);
   outline-offset: 1px;
-  background: #eee8ff;
+  background: var(--p-tint, #eee8ff);
 }
 #inputs section, #products {display:flex;flex-wrap:wrap;align-items:center;row-gap:4px}
 #inputs section > div, #products > div {width:100%}
@@ -658,40 +658,40 @@ dialog::backdrop {
 .photo-box .drop span:not(.remove) {transform:translateY(22px)}
 .photo-actions {position:absolute;left:50%;top:50%;transform:translate(-50%,-75%);display:flex;gap:5px}
 .photo-actions .paste {margin:0;padding:6px 9px;font-size:12px}
-.photo-actions .upload {background:var(--v);color:white}
+.photo-actions .upload {background:var(--p-fill, var(--v));color:white}
 .photo-actions .upload:hover {color:var(--v)}
-.lock {border:none;padding:4px 5px;font-size:11px;gap:3px;color:#665d81}
+.lock {border:none;padding:4px 5px;font-size:11px;gap:3px;color:var(--p-dim, #665d81)}
 .lock i {width:13px;height:13px}
 .lock[aria-pressed=true] {color:var(--v);background:var(--soft)}
-.pinned .drop {border:1px solid #ad96ff;cursor:default}
+.pinned .drop {border:1px solid var(--p-accent-line, #ad96ff);cursor:default}
 @media(max-width:490px),(min-width:921px) and (max-width:1250px){
   #inputs small {display:none}
   .lock {margin-left:auto}
 }
 #quota {position:relative;letter-spacing:normal;font-size:13px;z-index:5}
 #quotaBtn {padding:4px;border:0;border-radius:50%}
-#quotaRing {width:29px;height:29px;border-radius:50%;background:#e6e5ee;display:grid;place-items:center;position:relative}
-#quotaRing:before {content:"";position:absolute;inset:3px;background:white;border-radius:50%}
-#quotaRing.loading {background:#e6e5ee !important}
+#quotaRing {width:29px;height:29px;border-radius:50%;background:var(--p-track, #e6e5ee);display:grid;place-items:center;position:relative}
+#quotaRing:before {content:"";position:absolute;inset:3px;background:var(--p-card, white);border-radius:50%}
+#quotaRing.loading {background:var(--p-track, #e6e5ee) !important}
 #quotaRing.loading:after {content:"";position:absolute;inset:0;border:3px solid transparent;border-top-color:var(--v);border-right-color:var(--v);border-radius:50%;animation:spin .9s linear infinite}
-#status.connecting:before {background:var(--v);box-shadow:0 0 0 4px var(--soft);animation:connecting 1s ease-in-out infinite alternate}
+#status.connecting:before {background:var(--p-fill, var(--v));box-shadow:0 0 0 4px var(--soft);animation:connecting 1s ease-in-out infinite alternate}
 @keyframes connecting {to {opacity:.3;transform:scale(.7)}}
 @media (prefers-reduced-motion:reduce) {
   #quotaRing.loading:after,#status.connecting:before {animation-duration:3s}
 }
-#quotaRing i {width:14px;height:14px;color:#5c596f;position:relative}
+#quotaRing i {width:14px;height:14px;color:var(--p-dim, #5c596f);position:relative}
 #quotaTip,#quotaPanel {position:absolute;right:0;top:calc(100% + 10px);border-radius:15px;box-shadow:0 10px 36px #231f4024}
 #quotaTip {display:none;white-space:pre;pointer-events:none;background:#272637;color:white;line-height:1.7;padding:9px 15px;font-size:12px}
 #quotaBtn[aria-expanded=false]:is(:hover,:focus-visible) + #quotaTip {display:block}
-#quotaPanel {background:white;padding:19px;border:1px solid var(--line);width:min(310px,94vw);max-height:calc(100dvh - 76px);overflow:auto;font-weight:400}
+#quotaPanel {background:var(--p-card, white);padding:19px;border:1px solid var(--line);width:min(310px,94vw);max-height:calc(100dvh - 76px);overflow:auto;font-weight:400}
 .quota-line {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .quota-line strong {font-size:16px}
 #quotaPlan {color:var(--v);background:var(--soft);padding:4px 7px;border-radius:6px}
 #quotaRows {border-block:1px solid var(--line);margin:14px 0;padding-bottom:15px}
 #quotaRows .quota-line {margin-top:15px}
-.quota-track {height:7px;background:#edecf4;border-radius:9px;overflow:hidden;margin:7px 0 4px}
+.quota-track {height:7px;background:var(--p-well, #edecf4);border-radius:9px;overflow:hidden;margin:7px 0 4px}
 .quota-track div {height:100%;border-radius:inherit}
-#quotaRows small,#quotaNote {font-size:12px;color:#716e82;margin:0;font-variant-numeric:tabular-nums}
+#quotaRows small,#quotaNote {font-size:12px;color:var(--p-dim, #716e82);margin:0;font-variant-numeric:tabular-nums}
 #quotaNote {margin:14px 0 9px}
 #quotaRefresh {width:100%;color:var(--v);background:var(--soft);border:0}
 #quotaRefresh:disabled i {animation:spin 1s linear infinite}

@@ -43,17 +43,19 @@ pub struct Balance {
     pub reset: String,
 }
 
-/// Baca sisa kredit lewat tab sementara di latar belakang. Tidak memakai kredit.
-pub fn peek(port: u16, home: &str, stop: &AtomicBool) -> Result<Balance, String> {
-    let (page, id) = chrome::aside(port)?;
-    let mut flow = Flow { page, port, home: home.into(), stop, needs_user: false };
+/// Baca sisa kredit lewat tab sementara di latar belakang. Tidak memakai kredit. Galatnya disertai apakah akunnya belum login.
+pub fn peek(port: u16, home: &str, stop: &AtomicBool) -> Result<Balance, (String, bool)> {
+    let (page, id) = chrome::aside(port).map_err(|e| (e, false))?;
+    let mut flow = Flow { page, port, home: home.into(), stop, needs_user: false, signed_out: false };
     let found = flow.enter().and_then(|_| flow.balance());
     chrome::close_tab(port, &id);
-    found.map_err(|trouble| match trouble {
-        _ if flow.needs_user => "Belum login di Flow, atau Google meminta verifikasi. Klik Buka jendelanya, selesaikan di sana, lalu cek lagi.".into(),
+    let signed_out = flow.signed_out;
+    found.map_err(|trouble| (match trouble {
+        _ if signed_out => "Belum login di Flow. Klik Buka jendelanya, login akun Google-nya, lalu cek lagi.".into(),
+        _ if flow.needs_user => "Google meminta verifikasi. Klik Buka jendelanya, selesaikan di sana, lalu cek lagi.".into(),
         Trouble::Stop => "Dihentikan.".into(),
         Trouble::Fail(text) | Trouble::Pause(text) | Trouble::Short(text) | Trouble::Login(text) | Trouble::Check(text) => text,
-    })
+    }, signed_out))
 }
 
 pub struct Flow<'a> {
@@ -63,6 +65,8 @@ pub struct Flow<'a> {
     stop: &'a AtomicBool,
     /// Login atau verifikasi yang hanya bisa diselesaikan pengguna di jendelanya
     pub needs_user: bool,
+    /// Belum ada akun Google yang login di Chrome ini
+    pub signed_out: bool,
 }
 
 type Point = (f64, f64);
@@ -74,7 +78,7 @@ fn pause(text: String) -> Trouble {
 impl<'a> Flow<'a> {
     pub fn open(port: u16, home: &str, stop: &'a AtomicBool) -> Result<Self, Trouble> {
         let page = chrome::tab(port, &["flow.google.com/", "accounts.google.com/", home]).map_err(pause)?;
-        Ok(Flow { page, port, home: home.into(), stop, needs_user: false })
+        Ok(Flow { page, port, home: home.into(), stop, needs_user: false, signed_out: false })
     }
 
     fn eval(&mut self, call: &str) -> Result<Value, String> {
@@ -164,6 +168,7 @@ impl<'a> Flow<'a> {
             self.rest(1500)?;
         }
         self.needs_user = matches!(state.as_str(), "login" | "captcha");
+        self.signed_out = state == "login";
         match state.as_str() {
             "ready" => Ok(()),
             "login" => Err(Trouble::Login("Belum login di Flow. Klik Buka Flow, login akun Google-mu, lalu Lanjutkan.".into())),
