@@ -104,8 +104,8 @@ pub fn find<'a>(nodes: &'a [Node], by: &str, target: &str, near: &str) -> Option
         })
 }
 
-/// Tombol atas di popup dua tombol yang teksnya tidak terbaca. TikTok kadang hanya memberi kotak dan dua garis pembatasnya:
-/// tombol atas ada di antara kedua garis, tombol bawah di antara garis kedua dan tepi kotak.
+/// Tombol teratas di popup yang teksnya tidak terbaca. TikTok kadang hanya memberi kotak dan garis pembatas di atas tiap tombol.
+/// Tombolnya dua, atau tiga bila TikTok menambahkan "Jangan tampilkan ini lagi" di bawahnya, dan semuanya sama tinggi.
 pub fn unnamed_popup(nodes: &[Node]) -> Option<Node> {
     if nodes.iter().any(|n| !n.text.is_empty() || !n.desc.is_empty()) {
         return None;
@@ -113,15 +113,18 @@ pub fn unnamed_popup(nodes: &[Node]) -> Option<Node> {
     let screen = nodes.iter().map(|n| n.rect[2]).max()?;
     let mut lines: Vec<[i32; 4]> = nodes.iter().map(|n| n.rect).filter(|r| r[3] - r[1] <= 4).collect();
     lines.sort_by_key(|r| r[1]);
-    let &[first, second] = lines.as_slice() else { return None };
+    let (&[first, second] | &[first, second, _]) = lines.as_slice() else { return None };
     let (left, right) = (first[0], first[2]);
     let same = |r: &[i32; 4]| r[0] == left && r[2] == right;
     // Popup ada di tengah dan tidak selebar layar.
-    if !same(&second) || left <= 0 || (left + right - screen).abs() > 4 {
+    if !lines.iter().all(same) || left <= 0 || (left + right - screen).abs() > 4 {
         return None;
     }
     let high = second[1] - first[3];
-    let boxed = nodes.iter().any(|n| same(&n.rect) && n.rect[1] < first[1] && (n.rect[3] - second[3] - high).abs() <= high / 5);
+    let alike = |top: i32, bottom: i32| (bottom - top - high).abs() <= high / 5;
+    let last = lines[lines.len() - 1][3];
+    let boxed = lines.windows(2).all(|pair| alike(pair[0][3], pair[1][1]))
+        && nodes.iter().any(|n| same(&n.rect) && n.rect[1] < first[1] && alike(last, n.rect[3]));
     (high >= 40 && boxed).then(|| Node { rect: [left, first[3], right, second[1]], ..Default::default() })
 }
 
@@ -173,6 +176,26 @@ mod tests {
     #[test]
     fn unnamed_popup_gives_its_upper_button() {
         assert_eq!(unnamed_popup(&popup()).unwrap().center(), (540, 1324));
+    }
+
+    /// Popup yang sama setelah TikTok menambahkan "Jangan tampilkan ini lagi", diukur dari gambar layarnya.
+    fn popup_of_three() -> Vec<Node> {
+        [[0, 0, 1080, 2177], [155, 810, 925, 1591], [155, 978, 925, 1134], [155, 1190, 925, 1191], [155, 1322, 925, 1323], [155, 1457, 925, 1458]]
+            .map(|r| node("", r))
+            .to_vec()
+    }
+
+    #[test]
+    fn third_button_does_not_hide_the_popup() {
+        assert_eq!(unnamed_popup(&popup_of_three()).unwrap().center(), (540, 1256));
+        for gone in [1, 4, 5] {
+            let mut nodes = popup_of_three();
+            nodes.remove(gone);
+            assert!(unnamed_popup(&nodes).is_none(), "tanpa elemen {gone}");
+        }
+        let mut nodes = popup_of_three();
+        nodes.push(node("", [155, 1520, 925, 1521]));
+        assert!(unnamed_popup(&nodes).is_none(), "empat garis bukan popup ini");
     }
 
     #[test]
