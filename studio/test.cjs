@@ -114,6 +114,17 @@ require("./server");
     await page.waitForSelector("#inputs section:first-child .pinned img");
     await page.waitForSelector("#inputs section:last-child .pinned img");
     assert.equal(await page.isDisabled("#place"),true);
+    assert.equal(await page.locator("#inputs .zoom").count(),3);
+    for (const n of [1,2,3]) {
+      await page.click(`#inputs section:nth-child(${n}) .zoom`);
+      await page.waitForSelector("#photoPreview[open]");
+      await page.waitForFunction(()=>document.querySelector("#largePhoto").naturalWidth===200);
+      if (n===1) await page.click("#closePhoto");
+      else await page.keyboard.press("Escape");
+      await page.waitForSelector("#photoPreview[open]",{state:"detached"});
+    }
+    if (process.env.RUPA_SHOT) await page.locator("#inputs").screenshot({path:process.env.RUPA_SHOT});
+    console.log("PASS enlarge each locked photo");
     await page.click("button[type=reset]");
     await page.waitForTimeout(60);
     assert.equal(await page.locator(".pinned img").count(),3);
@@ -165,6 +176,8 @@ require("./server");
     assert.match(directions.at(-1),/Image 7 is the pose reference only/);
     assert.match(directions.at(-1),/Image 8 is the location reference only/);
     assert.match(directions.at(-1),/Setting: the location in Image 8\./);
+    assert.match(directions.at(-1),/Relight the model completely/);
+    assert.match(directions.at(-1),/ignore the portrait.s lighting/);
     assert.doesNotMatch(directions.at(-1),/Pantai/);
     assert.equal((await (await page.request.get("http://127.0.0.1:3287/api/gallery/location")).json()).length,1);
     assert.match(await page.innerText("#identityReport"),/Produk 5 · wajah tidak terdeteksi/);

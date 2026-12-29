@@ -663,6 +663,10 @@ dialog::backdrop {
 .lock {border:none;padding:4px 5px;font-size:11px;gap:3px;color:var(--p-dim, #665d81)}
 .lock i {width:13px;height:13px}
 .lock[aria-pressed=true] {color:var(--v);background:var(--soft)}
+/* Bottom corner, so it never covers the remove button. */
+.photo-box .zoom {position:absolute;right:5px;bottom:5px;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:#282439;color:white;box-shadow:0 2px 8px #17112330}
+.photo-box .zoom:hover {background:var(--p-fill, var(--v)) !important;color:white}
+.photo-box .zoom i {width:15px;height:15px}
 .pinned .drop {border:1px solid var(--p-accent-line, #ad96ff);cursor:default}
 @media(max-width:490px),(min-width:921px) and (max-width:1250px){
   #inputs small {display:none}

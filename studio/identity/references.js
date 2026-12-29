@@ -68,13 +68,27 @@ function sceneDirection(job) {
   const place = "the location in Image " + locationNumber(job);
   return (
     "Setting: " + place + ". Lighting: " +
-    (job.light === "Ikuti referensi" ? "match " + place : job.light) + "."
+    (job.light === "Ikuti referensi" ? "match " + place : job.light) + ". " +
+    relight
   );
 }
 
+// Without this the model keeps the flat indoor light of the portrait and looks pasted in.
+const relight = [
+  "Relight the model completely for this scene, as if photographed there in a single shot.",
+  "Skin, hair, clothes and shoes all receive the scene's light direction, color temperature, exposure and contrast, with natural shading on the side away from the light and subtle color reflected from the surroundings.",
+  "Where the ground is visible, cast a shadow on it in the direction and softness the light requires.",
+  "Use the same sharpness, grain and color grade for the model and the background.",
+  "No cutout look, edge halo or studio light on the model.",
+  "Keep the product's true color recognizable under this light.",
+].join(" ");
+
 function imageRoles(job, options, counts) {
   const roles = [
-    "Image 1 is the primary model portrait. Preserve its facial features, hair and skin texture.",
+    "Image 1 is the primary model portrait. Preserve its facial features, hair and skin texture." +
+      (job.location
+        ? " Keep the natural skin undertone, but ignore the portrait's lighting, exposure and white balance."
+        : ""),
   ];
   if (options.strictFace)
     roles.push(

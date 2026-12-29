@@ -86,7 +86,7 @@ function add(key, list, index, saveToGallery = true) {
 }
 for (const [key, title, symbol] of [
   ["face", "Wajah model", "scan-face"],
-  ["ref", "Referensi", "image-plus"],
+  ["ref", "Orang", "image-plus"],
   ["location", "Tempat", "map-pin"],
   ["product", "Foto produk", "plus"],
 ]) {
@@ -193,7 +193,21 @@ for (const [key, title, symbol] of [
         add(key, e.dataTransfer.files,i);
       };
       if (files[key][i]) {
-        el("img", btn).src = URL.createObjectURL(files[key][i]);
+        const photo = el("img", btn);
+        photo.src = URL.createObjectURL(files[key][i]);
+        if (!multi) {
+          const zoom = el("button", row);
+          zoom.type = "button";
+          zoom.className = "zoom";
+          zoom.title = "Perbesar foto " + title.toLowerCase();
+          zoom.setAttribute("aria-label", zoom.title);
+          icon(el("i", zoom), "arrow-up-right");
+          zoom.onclick = () => {
+            $("largePhoto").src = photo.src;
+            $("largePhoto").alt = title;
+            $("photoPreview").showModal();
+          };
+        }
         if (blocked) continue;
         const remove = el("span", btn, "×");
         remove.className = "remove";

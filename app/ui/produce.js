@@ -458,7 +458,7 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
   /** Foto yang akan dipakai, supaya wajah yang baru diganti langsung terlihat. */
   function showPhotos() {
     const preset = styleNow();
-    $('surePhotos').replaceChildren(...[['face', 'wajah', 'Wajah'], ['ref', 'referensi', 'Referensi'], ['location', 'tempat', 'Tempat']]
+    $('surePhotos').replaceChildren(...[['face', 'wajah', 'Wajah'], ['ref', 'referensi', 'Orang'], ['location', 'tempat', 'Tempat']]
       .filter(([name]) => preset?.images.includes(name))
       .map(([, kind, label]) => el('figure', {}, picture(kind, preset.id, label), el('figcaption', { textContent: label }))));
   }

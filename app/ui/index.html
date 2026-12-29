@@ -47,12 +47,16 @@
 
   <section id="library" aria-label="Konten dan posting">
     <div class="tabline">
-    <div class="tabs" role="tablist">
+    <div class="tabs">
+      <div class="tabset making" role="tablist" aria-label="Buat konten">
       <button id="tabStudio" role="tab" aria-selected="false" aria-controls="studioPane">Studio</button>
       <button id="tabMake" role="tab" aria-selected="false" aria-controls="makePane">Produksi</button>
+      </div>
+      <div class="tabset" role="tablist" aria-label="Posting konten">
       <button id="tabContent" role="tab" aria-selected="true" aria-controls="contentPane">Konten</button>
       <button id="tabPosts" role="tab" aria-selected="false" aria-controls="postsPane">Posting</button>
       <button id="tabScreen" class="phone" role="tab" aria-selected="false" aria-controls="screenPane">Layar HP</button>
+      </div>
     </div>
     <button id="brief" type="button" hidden></button>
     <button id="studioOutside" type="button" class="only" data-icon="browser" aria-label="Buka di browser" data-tip="Buka halaman Studio ini di browser biasa." hidden></button>
@@ -216,7 +220,7 @@
   <h2></h2>
   <div id="sureStyle"><div id="sureFollow" class="bar"><strong>Mengikuti pengaturan Studio</strong><span class="grow"></span><button type="button" id="sureOther" data-icon="image" aria-label="Pilih yang lain" data-tip="Aktifkan lagi hasil lama dan Ubah sedikit.">Pilih yang lain</button></div>
     <p class="hint">Pakai isi formulir di tab Studio, atau klik hasil lama yang ingin diikuti. Foto dan judul produknya diganti otomatis.</p><div id="history" role="group" aria-label="Riwayat Studio"></div><div id="sureUsed"><div id="surePhotos"></div><div><p id="sureStyleNote" aria-live="polite"></p>
-    <button type="button" id="sureStudio" data-icon="pencil-simple" aria-label="Ubah di Studio" data-tip="Buka formulir lengkap di tab Studio: wajah, referensi, tempat, dan semua isian. Setelah selesai, kembali ke sini.">Ubah di Studio</button></div></div>
+    <button type="button" id="sureStudio" data-icon="pencil-simple" aria-label="Ubah di Studio" data-tip="Buka formulir lengkap di tab Studio: wajah, orang, tempat, dan semua isian. Setelah selesai, kembali ke sini.">Ubah di Studio</button></div></div>
     <details id="sureTweak"><summary>Ubah sedikit</summary>
       <p class="hint">Hanya untuk kali ini. Formulir Studio tidak berubah.</p>
       <div class="pair">
