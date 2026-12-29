@@ -16,6 +16,9 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding:
 .status.ok { color: var(--green); }
 .status.warn { color: var(--amber); }
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side) minmax(200px, 1fr) 7px var(--work, 600px); }
+.wide main { grid-template-columns: minmax(200px, 1fr) 7px var(--work, 600px); }
+.wide #detail { display: none; }
+.wide #library { border-left: 0; }
 section { padding: 12px; min-width: 0; min-height: 0; overflow: auto; }
 #resizer { cursor: col-resize; border-left: 1px solid var(--line); touch-action: none; }
 #resizer:hover, #resizer.on { background: color-mix(in srgb, var(--blue) 35%, transparent); }
@@ -318,7 +321,10 @@ dialog textarea { margin-bottom: 12px; }
 #log .empty { display: block; padding: 16px; color: var(--dim); }
 
 .tabline { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; border-bottom: 1px solid var(--line); flex: none; }
-.tabs { display: flex; gap: 4px; flex: none; }
+.tabs { display: flex; gap: 4px; flex: none; margin-right: auto; }
+#detail #side { float: right; margin: -4px 0 4px 8px; }
+#side { flex: none; margin-bottom: 4px; padding: 5px 7px; color: var(--dim); }
+#side.warn { color: var(--amber); border-color: var(--amber); }
 /* Lamanya satu info tampil sama dengan lama animasinya; mouse atau fokus di atasnya menahan pergantian. */
 #brief { border: 0; background: none; padding: 4px 6px; min-width: 0; overflow: hidden; }
 #brief span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; white-space: nowrap; animation: brief 4s ease both; }

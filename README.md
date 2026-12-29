@@ -184,6 +184,10 @@ Tambah akun, pilih **Shopee Video di HP (USB)**, lalu klik **Ambil dari HP**. Ca
 - Jendela Chrome yang tampak ditutup lapisan gelap yang menahan mouse dan keyboard sampai tugasnya selesai.
 - Langkah **Jendela Chrome** menyembunyikan atau menampilkan jendelanya untuk satu tugas saja. Langkah ini hanya satu per tugas dan selalu di langkah 1, supaya jendelanya tidak sempat muncul.
 
+## Kolom isi video
+
+Tombol di kanan atas kolom kiri menyembunyikan kolom caption, link, hashtag, dan teks tombol. Selama disembunyikan, tombolnya ada di kiri tab **Konten** untuk menampilkannya lagi. Pilihannya diingat, dan isinya tetap dipakai saat posting walau kolomnya disembunyikan. Tombolnya menjadi kuning bila ada ketikan yang belum tersimpan ke Excel.
+
 ## Mode terang dan gelap
 
 Ikon matahari atau bulan di kanan atas. Sebelum pernah diklik, panel mengikuti tema Windows.

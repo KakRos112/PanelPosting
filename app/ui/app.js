@@ -751,6 +751,8 @@ async function writeDrafts() {
 const content = (path = data.draft.video) => sheetContent(path) || data.contents[path] || product(path)?.content || EMPTY;
 
 function showOrigin() {
+  // Kolomnya bisa sedang disembunyikan, jadi kegagalan menyimpan juga ditandai di tombolnya.
+  $('side').classList.toggle('warn', !!draftError && !!Object.keys(drafts).length);
   if (sheetContent()) {
     const { own_button: button } = sheetContent();
     const pending = !!drafts[sheetKey(data.draft.video)];
@@ -2152,7 +2154,7 @@ for (const [name, [tab]] of Object.entries(TABS)) $(tab).onclick = () => showTab
 const WIDTH = 'lebar-langkah';
 let wide = Number(localStorage.getItem(WIDTH)) || 600;
 /** Lebar pilihan tetap diingat walau jendela sedang terlalu sempit untuknya. */
-const fit = () => Math.max(480, Math.min(wide, innerWidth - 500));
+const fit = () => Math.max(480, Math.min(wide, innerWidth - (document.body.classList.contains('wide') ? 200 : 500)));
 function widen(value) {
   if (value) wide = value;
   wide = value ? fit() : wide;
@@ -2177,7 +2179,25 @@ $('resizer').onkeydown = (event) => {
   widen(fit() + by);
 };
 window.addEventListener('resize', () => widen());
-widen();
+
+// ---------- Kolom isi video ----------
+const SIDE = 'kolom-isi';
+/** Tampilkan atau sembunyikan kolom kiri. Isinya tetap terbaca saat posting walau disembunyikan. */
+function showSide(on) {
+  document.body.classList.toggle('wide', !on);
+  // Tombolnya ada di kolomnya sendiri, dan baru pindah ke baris tab selama kolom itu disembunyikan.
+  (on ? $('detail') : document.querySelector('.tabline')).prepend($('side'));
+  $('side').setAttribute('aria-expanded', on);
+  hint($('side'), on ? 'Sembunyikan isi video' : 'Tampilkan isi video', on ? 'Tutup kolom caption, link, dan hashtag supaya daftar video lebih lebar. Isinya tetap dipakai saat posting.' : 'Buka lagi kolom caption, link, hashtag, dan teks tombol.');
+  widen();
+}
+$('side').onclick = () => {
+  const on = document.body.classList.contains('wide');
+  localStorage.setItem(SIDE, on ? 'tampil' : 'sembunyi');
+  showSide(on);
+  $('side').focus({ focusVisible: false });
+};
+showSide(localStorage.getItem(SIDE) !== 'sembunyi');
 
 // ---------- Tugas ----------
 /** Dialog satu isian. `from` berisi pilihan isi awal untuk tugas baru. */
