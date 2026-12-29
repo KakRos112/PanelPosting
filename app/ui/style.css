@@ -566,6 +566,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--blue); outline-off
 .song time { flex: none; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
 .song button { flex: none; padding: 5px 7px; }
 .song.on time, .song.on button { color: var(--blue); }
+#sureSameLine .hint { margin: 2px 0 10px 26px; }
 .tickline { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
 #history { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; max-height: min(38vh, 340px); overflow: auto; margin-bottom: 6px; padding: 3px; }
 #sentPresets { margin-bottom: 12px; }

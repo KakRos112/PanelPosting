@@ -149,6 +149,10 @@ Foto produk dan video hasilnya bisa diklik untuk dilihat besar, dan judulnya bis
 
 **Langsung sampai video** di **Belum ada gambar** mengerjakan semuanya sekali jalan: gambar, video, lalu lagu, tanpa berhenti. Centang **Periksa gambarnya dulu sebelum dibuat video** di dialognya bila gambarnya ingin disetujui dulu; kredit baru terpakai setelah itu. Pilihan terakhir diingat.
 
+**Samakan gambar dan prompt videonya** muncul bila ada beberapa variasi dari produk yang sama (judulnya sama) di antara yang dicentang. Satu produk dibuatkan gambar seperti biasa, lalu variasi lainnya memakai gambar itu dengan produknya saja yang diganti. Prompt videonya ditulis sekali tanpa menyebut warna dan dipakai untuk semuanya. Bila gambarnya diperiksa dulu, variasi lain menunggu sampai gambar contohnya disetujui. Pilihan terakhir diingat.
+
+Di tab **Studio**, tombol **Buat juga untuk … variasi lain** di bawah hasil gambar melakukan hal yang sama untuk variasi yang belum punya gambar. Hasilnya masuk ke **Siap dibuat video**. Bila gambarnya dibuat sebelum ada tombol ini, prompt lamanya mungkin menyebut warna, jadi variasi lainnya mendapat satu prompt baru yang dipakai bersama.
+
 Gambar 9:16 yang sudah dibuat di Studio untuk produk itu langsung dipakai, jadi produknya masuk ke **Siap dibuat video**. Bila gambarnya lebih dari satu, pilih dulu yang mana. **Buat gambar** selalu membuat gambar baru, kecuali untuk meneruskan yang gambarnya sudah jadi tetapi promptnya gagal.
 
 - Produk dikerjakan satu per satu. Yang gagal dilewati beserta alasannya; dua kegagalan berturut-turut, login, verifikasi, kuota, atau harga yang tidak biasa menahan antrean sampai **Lanjutkan** diklik.

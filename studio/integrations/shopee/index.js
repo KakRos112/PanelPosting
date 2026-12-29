@@ -105,5 +105,16 @@ module.exports = function createInbox(root, jobs) {
     if (!row) return res.sendStatus(404);
     res.type("image/webp").send(Buffer.from(row.bytes));
   });
-  return { router, latest: () => latest.get()?.id ?? null, has: id=>!!exists.get(id) };
+  // Other variants of the same listing that have no image yet, oldest first.
+  const siblings = (id) => {
+    const rows = archive.all();
+    const title = rows.find((row) => row.id === id)?.title.trim();
+    if (!title) return [];
+    const drawn = new Set([...jobs.values()].filter((job) => job.items.length).map((job) => job.shopeeId));
+    return rows
+      .filter((row) => row.id !== id && row.title.trim() === title && !drawn.has(row.id) && photo.get(row.id, 0))
+      .map(({ id, code }) => ({ id, code }))
+      .sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
+  };
+  return { router, siblings, photo: (id) => Buffer.from(photo.get(id, 0).bytes), latest: () => latest.get()?.id ?? null, has: id=>!!exists.get(id) };
 };

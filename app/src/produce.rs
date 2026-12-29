@@ -124,6 +124,8 @@ pub struct Item {
     approved: bool,
     /// Gambarnya diperiksa dulu sebelum dibuatkan video; kosong berarti mengikuti `Book::review`
     check: Option<bool>,
+    /// Produk yang gambarnya menjadi contoh: gambar produk ini dibuat dengan mengganti produk di gambar itu saja
+    twin: String,
     /// Tombol pembuatan di Flow sudah ditekan. Selama masih benar, tidak pernah ditekan lagi.
     pub clicked: bool,
     project: String,
@@ -152,6 +154,8 @@ pub struct Book {
     pub review: bool,
     /// Pilihan terakhir di **Langsung sampai video**: berhenti dulu untuk memeriksa gambarnya
     pub check: bool,
+    /// Pilihan terakhir: variasi dari produk yang sama memakai satu gambar contoh
+    pub same: bool,
     /// Jendela Flow disembunyikan selama bekerja
     pub hidden: bool,
     /// Pindah ke akun Flow lain bila kreditnya kurang
@@ -164,7 +168,7 @@ pub struct Book {
 
 impl Default for Book {
     fn default() -> Self {
-        Book { presets: Vec::new(), preset: String::new(), songs: String::new(), rotation: Vec::new(), last_song: String::new(), music: String::new(), target: String::new(), review: true, check: false, hidden: false, switch: false, flows: Vec::new(), flow: String::new(), items: BTreeMap::new() }
+        Book { presets: Vec::new(), preset: String::new(), songs: String::new(), rotation: Vec::new(), last_song: String::new(), music: String::new(), target: String::new(), review: true, check: false, same: true, hidden: false, switch: false, flows: Vec::new(), flow: String::new(), items: BTreeMap::new() }
     }
 }
 
@@ -202,6 +206,38 @@ impl Book {
         let id = if item.flow.is_empty() { &self.flow } else { &item.flow };
         self.flows.iter().find(|f| &f.id == id).cloned().ok_or_else(|| "Akun Flow-nya sudah dihapus. Pilih akun lain.".into())
     }
+}
+
+impl Book {
+    /// Produk berikutnya di antrean. Yang mengikuti gambar produk lain menunggu gambar itu jadi dan, bila perlu, disetujui.
+    fn next(&self) -> Option<String> {
+        let mut queue: Vec<_> = self.items.iter().filter(|(_, i)| i.stage == Stage::Queued).collect();
+        queue.sort_by_key(|(_, i)| i.order);
+        queue.into_iter().find_map(|(id, item)| {
+            if item.twin.is_empty() || !item.job.is_empty() || item.clicked {
+                return Some(id.clone());
+            }
+            match self.items.get(&item.twin) {
+                Some(first) if first.stage == Stage::Review => None,
+                Some(first) if first.stage == Stage::Queued && first.job.is_empty() => Some(item.twin.clone()),
+                _ => Some(id.clone()),
+            }
+        })
+    }
+}
+
+/// Variasi dari produk yang sama, dikenali dari judulnya, dan produk yang gambarnya menjadi contoh.
+/// Contohnya produk yang sudah punya gambar, atau yang pertama ditambahkan: daftarnya dari yang terbaru.
+fn twins(list: &[(String, String, bool)]) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    for (id, title, drawn) in list {
+        let group = list.iter().filter(|(_, t, _)| !title.trim().is_empty() && t.trim() == title.trim());
+        let first = group.clone().find(|(_, _, drawn)| *drawn).or_else(|| group.last());
+        if let Some((first, ..)) = first.filter(|(first, ..)| !drawn && first != id) {
+            found.insert(id.clone(), first.clone());
+        }
+    }
+    found
 }
 
 /// Selama ini, akun yang kreditnya terbaca kurang dicoba paling akhir.
@@ -567,7 +603,7 @@ fn work(handle: AppHandle) {
         let next = {
             // Diperiksa sambil memegang kuncinya, supaya persetujuan yang masuk tepat saat antrean habis tidak terlewat.
             let book = studio.book.lock().unwrap();
-            let next = book.items.iter().filter(|(_, i)| i.stage == Stage::Queued).min_by_key(|(_, i)| i.order).map(|(id, _)| id.clone());
+            let next = book.next();
             if next.is_none() {
                 *studio.now.lock().unwrap() = Now::default();
             }
@@ -699,25 +735,27 @@ fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, book: &Book, d
     let (image, text) = (dir.join("gambar.png"), dir.join("prompt.txt"));
     if studio.get(id).job.is_empty() {
         let set = preset(book, &studio.get(id)).map_err(Trouble::Fail)?;
+        let twin = studio.get(id).twin;
+        let example = if twin.is_empty() { None } else { Some(example(port, &studio.get(&twin))?) };
+        let shared = example.is_none() && book.items.values().any(|i| i.twin == id && active(&i.stage));
         let mut form = Vec::new();
         for i in 0..product["count"].as_u64().unwrap_or(0).min(5) {
             form.push(rupa::bytes(port, &format!("/api/shopee/{id}/{i}")).map_err(|e| if e == rupa::OFF { pause(e) } else { Trouble::Fail(format!("Foto produk tidak terbaca: {e}")) })?);
         }
         let job = loop {
             let mut body = rupa::Form::new();
-            for (name, value) in &set.fields {
-                body.text(name, value);
-            }
-            body.text("productTitle", product["title"].as_str().unwrap_or(""));
-            body.text("shopeeId", id);
-            for name in &set.images {
-                let file = studio.dir.join("setelan").join(&set.id).join(format!("{name}.png"));
-                body.image(name, &std::fs::read(&file).map_err(|_| Trouble::Fail(format!("Gambar {name} di setelan {} hilang.", set.name)))?);
-            }
-            for photo in &form {
-                body.image("product", photo);
-            }
-            match body.post(port, "/api/new").map_err(|e| if e == rupa::OFF { pause(e) } else { Trouble::Fail(format!("Rupa Studio menolak: {e}")) })? {
+            let path = if let Some(path) = &example {
+                // Hanya produknya yang diganti. Prompt videonya disalin Studio bila durasinya sama.
+                for (name, value) in [("type", "variant"), ("count", "1"), ("auto", "true"), ("shopeeId", id), ("duration", &set.duration.to_string())] {
+                    body.text(name, value);
+                }
+                body.image("editReference", form.first().ok_or_else(|| Trouble::Fail("Produk ini tidak punya foto.".into()))?);
+                path.as_str()
+            } else {
+                fill(&mut body, studio, set, id, product, &form, shared)?;
+                "/api/new"
+            };
+            match body.post(port, path).map_err(|e| if e == rupa::OFF { pause(e) } else { Trouble::Fail(format!("Rupa Studio menolak: {e}")) })? {
                 Some(reply) => break reply["id"].as_str().unwrap_or("").to_string(),
                 None => {
                     tell(handle, "Menunggu Rupa Studio selesai dengan pekerjaan lain");
@@ -763,6 +801,36 @@ fn draw(handle: &AppHandle, port: u16, id: &str, product: &Value, book: &Book, d
         }
         return Err(studio_trouble(if error.is_empty() { "Rupa Studio tidak menghasilkan gambar." } else { error }));
     }
+}
+
+/// Isian untuk gambar baru. `shared`: prompt videonya akan dipakai juga oleh variasi lain, jadi tidak menyebut warnanya.
+fn fill(body: &mut rupa::Form, studio: &Studio, set: &Preset, id: &str, product: &Value, form: &[Vec<u8>], shared: bool) -> std::result::Result<(), Trouble> {
+    for (name, value) in &set.fields {
+        body.text(name, value);
+    }
+    body.text("productTitle", product["title"].as_str().unwrap_or(""));
+    body.text("shopeeId", id);
+    for name in &set.images {
+        let file = studio.dir.join("setelan").join(&set.id).join(format!("{name}.png"));
+        body.image(name, &std::fs::read(&file).map_err(|_| Trouble::Fail(format!("Gambar {name} di setelan {} hilang.", set.name)))?);
+    }
+    for photo in form {
+        body.image("product", photo);
+    }
+    if shared {
+        body.text("variants", "true");
+    }
+    Ok(())
+}
+
+/// Alamat untuk membuat gambar yang sama dengan contohnya, tetapi produknya lain.
+fn example(port: u16, first: &Item) -> std::result::Result<String, Trouble> {
+    let missing = || Trouble::Fail("Gambar contohnya belum jadi atau sudah dihapus. Buat dulu gambar contohnya, atau jalankan produk ini tanpa Samakan gambar.".into());
+    if first.job.is_empty() {
+        return Err(missing());
+    }
+    let job = rupa::get(port, &format!("/api/job/{}", first.job)).map_err(pause)?;
+    if job["items"][first.pick]["url"].is_string() { Ok(format!("/api/edit/{}/{}", first.job, first.pick)) } else { Err(missing()) }
 }
 
 /// Kuota atau login Codex akan menggagalkan produk berikutnya juga.
@@ -1469,15 +1537,22 @@ fn fresh(item: &Item) -> Item {
     Item { preset: item.preset.clone(), music: item.music.clone(), ..Default::default() }
 }
 
+fn titles(port: u16) -> Result<BTreeMap<String, String>> {
+    let list = rupa::get(port, "/api/shopee/products")?;
+    Ok(list.as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?.to_string(), p["title"].as_str()?.to_string()))).collect())
+}
+
+/// `same`: variasi dari produk yang sama memakai satu gambar contoh.
 /// `style`: gaya untuk gambar yang dibuat, sekaligus menjadi pilihan awal berikutnya.
 /// `base`: pilihan awal berikutnya bila `style` hanya untuk kali ini.
 /// `check`: periksa gambarnya dulu sebelum dibuatkan video. Tanpa itu, pilihan sebelumnya yang dipakai.
 /// `music`: lagu untuk semua produk ini, kosong berarti bergantian. Tanpa itu, pilihan tiap produk yang dipakai.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
-pub fn produce_start(handle: AppHandle, app: Shared, ids: Vec<String>, goal: Goal, style: Option<String>, base: Option<String>, flow: Option<String>, switch: Option<bool>, music: Option<String>, check: Option<bool>) -> Result<Value> {
+pub fn produce_start(handle: AppHandle, app: Shared, ids: Vec<String>, goal: Goal, style: Option<String>, base: Option<String>, flow: Option<String>, switch: Option<bool>, music: Option<String>, check: Option<bool>, same: Option<bool>) -> Result<Value> {
     if !ids.is_empty() {
-        app.studio.enqueue(&ids, goal, style, flow, switch, music, check)?;
+        let same = same.map(|on| Ok::<_, String>((on, if on { titles(rupa::port())? } else { BTreeMap::new() }))).transpose()?;
+        app.studio.enqueue(&ids, goal, style, flow, switch, music, check, same)?;
         if let Some(base) = base {
             app.studio.return_to(&base)?;
         }
@@ -1566,8 +1641,9 @@ impl Studio {
         }
     }
 
+    /// `same`: apakah variasi mengikuti satu gambar contoh, dan judul produk-produknya. Kosong bila pilihannya tidak ditawarkan.
     #[allow(clippy::too_many_arguments)]
-    fn enqueue(&self, ids: &[String], goal: Goal, style: Option<String>, flow: Option<String>, switch: Option<bool>, music: Option<String>, check: Option<bool>) -> Result<()> {
+    fn enqueue(&self, ids: &[String], goal: Goal, style: Option<String>, flow: Option<String>, switch: Option<bool>, music: Option<String>, check: Option<bool>, same: Option<(bool, BTreeMap<String, String>)>) -> Result<()> {
         let book = self.book();
         if flow.as_ref().is_some_and(|f| !book.flows.iter().any(|a| a.id == *f)) {
             return Err("Akun Flow-nya sudah dihapus. Pilih akun lain.".into());
@@ -1612,6 +1688,16 @@ impl Studio {
                 item.check = check.or(item.check);
                 order += 1;
                 (item.stage, item.order, item.error) = (Stage::Queued, order, String::new());
+                item.twin.clear();
+            }
+            if let Some((on, titles)) = &same {
+                b.same = *on;
+                let list: Vec<_> = ids.iter().map(|id| (id.clone(), titles.get(id).cloned().unwrap_or_default(), !b.items[id].job.is_empty())).collect();
+                for (id, first) in twins(&list) {
+                    if let Some(item) = b.items.get_mut(&id).filter(|i| i.stage == Stage::Queued) {
+                        item.twin = first;
+                    }
+                }
             }
             Ok(())
         })
@@ -1911,7 +1997,7 @@ mod tests {
         }
 
         // Perubahannya hanya untuk produk ini; pilihan awal berikutnya kembali ke formulir.
-        studio.enqueue(&["a".into()], Goal::Image, Some(other.clone()), None, None, None, None).unwrap();
+        studio.enqueue(&["a".into()], Goal::Image, Some(other.clone()), None, None, None, None, None).unwrap();
         studio.return_to(&form).unwrap();
         studio.tidy();
         assert_eq!((studio.get("a").preset, studio.book().preset, studio.book().presets.len()), (other, form, 2));
@@ -1990,7 +2076,7 @@ mod tests {
         let plan = |ids: &[&str]| plan(&studio, &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>(), Goal::Video, None, None).unwrap();
         let good = plan(&["new", "paid", "done"]);
         assert_eq!((good["credits"].as_u64(), good["problems"].as_array().unwrap().len()), (Some(60), 0));
-        let long = studio.enqueue(&["10".into(), "long".into()], Goal::Video, None, None, None, None, None).unwrap_err();
+        let long = studio.enqueue(&["10".into(), "long".into()], Goal::Video, None, None, None, None, None, None).unwrap_err();
         assert!(long.contains("15 detik"), "{long}");
         assert_eq!(studio.get("10").stage, Stage::Draft, "tidak ada yang masuk antrean separuh");
         std::fs::remove_dir_all(dir).unwrap();
@@ -2047,7 +2133,7 @@ mod tests {
         studio.change(|b| { b.presets = vec![Preset { id: "x".into(), duration: 10, ..Default::default() }]; b.preset = "x".into(); Ok(()) }).unwrap();
         let ids = ["a".to_string()];
         assert_eq!(plan(&studio, &ids, Goal::Image, None, None).unwrap()["credits"], 0);
-        studio.enqueue(&ids, Goal::Image, None, None, None, None, None).unwrap();
+        studio.enqueue(&ids, Goal::Image, None, None, None, None, None, None).unwrap();
         assert!(studio.get("a").stage == Stage::Queued && studio.get("a").goal == Goal::Image);
         studio.item("a", |i| { (i.job, i.used, i.seconds) = ("j".into(), "x".into(), 12); i.accept(); }).unwrap();
         let a = studio.get("a");
@@ -2057,7 +2143,7 @@ mod tests {
         assert!(a.toward(Goal::Image).job.is_empty() && !a.toward(Goal::Image).approved);
         assert_eq!(Item { stage: Stage::Failed, goal: Goal::Image, ..a.clone() }.toward(Goal::Image).job, "j", "yang gagal separuh jalan diteruskan");
         studio.item("a", |i| (i.stage, i.clicked) = (Stage::Failed, true)).unwrap();
-        assert!(studio.enqueue(&ids, Goal::Image, None, None, None, None, None).unwrap_err().contains("sudah dibayar"));
+        assert!(studio.enqueue(&ids, Goal::Image, None, None, None, None, None, None).unwrap_err().contains("sudah dibayar"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2075,7 +2161,7 @@ mod tests {
             .unwrap();
         assert_eq!(plan(&studio, &["b2".into()], Goal::Video, Some("baru"), None).unwrap()["credits"], 15 * flow::PRICE);
         assert_eq!(plan(&studio, &["b2".into()], Goal::Video, Some("baru"), Some(8)).unwrap()["credits"], 8 * flow::PRICE);
-        studio.enqueue(&["b2".into()], Goal::Image, Some("baru".into()), None, None, None, None).unwrap();
+        studio.enqueue(&["b2".into()], Goal::Image, Some("baru".into()), None, None, None, None, None).unwrap();
         studio.tidy();
         assert_eq!((studio.get("a1").preset.as_str(), studio.get("b2").preset.as_str(), studio.book().preset.as_str()), ("lama", "baru", "baru"));
         assert_eq!(studio.book().presets.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["lama", "baru", "kiriman"]);
@@ -2240,6 +2326,38 @@ mod tests {
         assert_eq!(order(&book, &Item::default()), "dbac");
         book.flows[0].checked = 0;
         assert_eq!(order(&book, &Item::default()), "adbc", "angka lama tidak dipercaya, mungkin sudah direset");
+    }
+
+    #[test]
+    fn variants_follow_one_image_of_the_same_listing() {
+        let row = |id: &str, title: &str, drawn| (id.to_string(), title.to_string(), drawn);
+        let pairs = |list: &[_]| twins(list).into_iter().map(|(a, b)| a + &b).collect::<Vec<_>>().join(" ");
+        assert_eq!(pairs(&[row("a", "Legging", false), row("x", "Tas", false), row("b", "Legging ", false), row("c", "Legging", false)]), "ac bc");
+        assert_eq!(pairs(&[row("a", "Legging", false), row("b", "Legging", true), row("c", "Legging", true)]), "ab", "yang sudah bergambar menjadi contoh dan tidak dibuat ulang");
+        assert_eq!(pairs(&[row("a", "", false), row("b", "", false)]), "");
+    }
+
+    #[test]
+    fn variants_wait_until_their_example_is_approved() {
+        let (dir, studio) = studio("contoh");
+        studio.change(|b| { b.presets = vec![Preset { id: "x".into(), duration: 10, ..Default::default() }]; b.preset = "x".into(); Ok(()) }).unwrap();
+        let ids = ["c".to_string(), "b".to_string(), "a".to_string()];
+        let titles = ids.iter().map(|i| (i.clone(), "Legging".to_string())).collect();
+        studio.enqueue(&ids, Goal::Image, None, None, None, None, None, Some((true, titles))).unwrap();
+        let next = || studio.book().next();
+        assert_eq!((next().as_deref(), studio.get("a").twin.as_str(), studio.get("c").twin.as_str()), (Some("a"), "", "a"));
+        studio.item("a", |i| (i.stage, i.job) = (Stage::Review, "j".into())).unwrap();
+        assert_eq!(next(), None, "belum disetujui, jadi kuotanya belum dipakai untuk variasi lain");
+        // Dibuat ulang: contohnya didahulukan walaupun urutannya sudah lewat.
+        studio.item("a", |i| { i.drop_image(); (i.stage, i.order) = (Stage::Queued, 99); }).unwrap();
+        assert_eq!(next().as_deref(), Some("a"));
+        studio.item("a", |i| { i.job = "j".into(); i.accept(); }).unwrap();
+        assert_eq!(next().as_deref(), Some("c"));
+        // Tanpa pilihan itu, semuanya dibuat sendiri-sendiri lagi.
+        studio.item("b", |i| i.stage = Stage::Failed).unwrap();
+        studio.enqueue(&ids[1..2], Goal::Image, None, None, None, None, None, Some((false, BTreeMap::new()))).unwrap();
+        assert!(studio.get("b").twin.is_empty() && !studio.book().same);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

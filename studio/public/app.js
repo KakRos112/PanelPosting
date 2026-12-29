@@ -383,6 +383,10 @@ function render() {
   if (item) $("preview").src = $("download").href = $("openImageTab").href = item.url;
   $("tools").hidden = !item;
   $("editOrigin").hidden = !item || !job?.source;
+  const others = job?.siblings || [];
+  $("makeVariants").hidden = !item || !others.length;
+  $("makeVariants").lastElementChild.textContent = "Buat juga untuk " + others.length + " variasi lain";
+  $("makeVariants").title = others.map((o) => o.code).join(", ") + " dibuat dari gambar ini: model, pose, dan latarnya sama, hanya produknya yang diganti. Prompt videonya satu untuk semua.";
   if (item && job?.source) {
     $("editSourceThumb").src = "/media/" + job.id + "/original.png";
   }
@@ -433,7 +437,7 @@ function render() {
   $("make").textContent = item?.prompt
     ? "Buat ulang prompt"
     : "Buat prompt video";
-  for (const k of ["generate", "redo", "make", "editImage"]) $(k).disabled = busy;
+  for (const k of ["generate", "redo", "make", "editImage", "makeVariants"]) $(k).disabled = busy;
   error(job?.error);
 }
 const inbox = createShopeeInbox(photos => {
@@ -456,6 +460,15 @@ async function refresh(force = false) {
       force = true;
     }
     const changed = s.active !== state.active;
+    // Follow the variants as they are made, unless another result was opened.
+    const variant = s.active || s.batch?.at(-1);
+    if (changed && id && id === state.active && variant !== id && s.batch?.includes(id) && s.batch.includes(variant)) {
+      id = variant;
+      idx = 0;
+      job = null;
+      force = true;
+      completionSound.track(id);
+    }
     if (state.active && document.getElementById("catalog").hidden === false &&
         (!s.active || s.history.find(h=>h.id===state.active)?.count !== state.history.find(h=>h.id===state.active)?.count))
       document.dispatchEvent(new Event("product-results"));
@@ -529,7 +542,7 @@ function settingsData(withProduct) {
     ...opts,
     ...selectedFraming(),
     ...selectedIdentity(),
-    ...(withProduct && { productTitle: $("productTitle").value, shopeeId: $("shopeeInbox").value }),
+    ...(withProduct && { productTitle: $("productTitle").value, shopeeId: $("shopeeInbox").value, variants: "auto" }),
     category: $("category").value,
     motion: $("motion").value,
     poseId: $("poseChoice").value,
@@ -547,6 +560,7 @@ $("settings").onsubmit = (e) => {
   submit("new", settingsData(true));
   if (innerWidth <= 920) $("canvas").scrollIntoView();
 };
+$("makeVariants").onclick = () => submit("variants/" + id + "/" + idx);
 $("cancel").onclick = () => submit(id + "/cancel/" + idx);
 function selectedFlowSettings() {
   return {

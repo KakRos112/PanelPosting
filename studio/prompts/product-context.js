@@ -73,6 +73,11 @@ function readProduct(input) {
   const motion = Object.hasOwn(modes, input.motion) ? input.motion : "combined";
   return { title, category, motion, enabled: input.useContext !== "false" };
 }
+// The prompt of this job is copied to the other variants of the same listing.
+const sharedDirection = (job) =>
+  job.variants
+    ? "\nThis video prompt is reused unchanged for other color and pattern variants of the same product. Refer to the product only by its generic type. Never name or hint at its color, pattern, print or variant."
+    : "";
 function productDirection(job, stage) {
   const p = job.product;
   if (!p) return "";
@@ -113,4 +118,4 @@ function productDirection(job, stage) {
   );
   return "\n" + lines.join("\n");
 }
-module.exports = { readProduct, productDirection };
+module.exports = { readProduct, productDirection, sharedDirection };

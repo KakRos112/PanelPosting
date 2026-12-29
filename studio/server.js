@@ -52,7 +52,7 @@ async function check() {
 }
 check();
 const shopee = require("./integrations/shopee")(root, jobs);
-const { readProduct, productDirection } = require("./prompts/product-context");
+const { readProduct, productDirection, sharedDirection } = require("./prompts/product-context");
 // The FB Autofill extension may only report, and read the videos it received.
 const autofillOrigin = "chrome-extension://" +
   (process.env.RUPA_AUTOFILL_ID || "ncalflbjkmjdpphialcabecldimnmapp");
@@ -112,6 +112,7 @@ app.get("/api/status", (req, res) => {
     online,
     why,
     active: active?.id,
+    batch,
     shopee: shopee.latest(),
     history: [...jobs.values()]
       .reverse()
@@ -136,7 +137,7 @@ app.get("/api/job/:id", (req, res) => {
   const {id} = req.params;
   const job = jobs.get(id);
   if (!job) return res.json(null);
-  res.json({...job, items: job.items.map((item,i) => ({
+  res.json({...job, siblings: job.busy || !job.shopeeId ? [] : shopee.siblings(job.shopeeId), items: job.items.map((item,i) => ({
     ...item, localPath: resultPath(id,i)
   }))});
 });
@@ -209,7 +210,7 @@ async function work(j, mode, index, framing = j.framing, identity = j.identity, 
       ctl.signal.throwIfAborted();
       let i = index;
       if (mode !== "flow") {
-        j.stage =
+        j.stage = j.step ? "Membuat variasi " + j.step :
           (mode === "edit" ? "Mengedit gambar " : "Membuat gambar ") +
           (n + 1) +
           " dari " +
@@ -243,6 +244,12 @@ async function work(j, mode, index, framing = j.framing, identity = j.identity, 
         fs.renameSync(pending, file(j, name));
         j.items.push({ url: "/media/" + j.id + "/" + name, framing, identity, counts });
         save(j);
+        if (j.sharedPrompt) {
+          fs.writeFileSync(file(j, "flow-" + i + ".txt"), j.sharedPrompt);
+          j.items[i].prompt = j.sharedPrompt;
+          save(j);
+          return;
+        }
       }
       ctl.signal.throwIfAborted();
       if (mode === "flow" || j.auto) {
@@ -251,14 +258,14 @@ async function work(j, mode, index, framing = j.framing, identity = j.identity, 
         j.stage = "Menulis prompt Flow untuk gambar " + (i + 1);
         save(j);
         const answer = await run(
-          outfitCut ? outfit.brief(flow) :
+          (outfitCut ? outfit.brief(flow) :
           (flow.pose ? pose.flowGuide(flow.pose) + "\nAspect ratio: " + j.ratio : guide("flow")) +
             (j.edit ? "\nThe supplied edited result is the visual source of truth for clothing, color and details. Ignore conflicting variant descriptions in the product title." : "") +
             (j.ref && j.location && !flow.pose ? "\nThe second image is a motion and pose reference only. Take the location, background and lighting from the first image." : "") +
             "\nDuration: " +
             flow.duration +
             " seconds. Notes: " +
-            flow.notes + "\n" + (flow.pose ? "" : flowDirection(j.items[i].framing)) + productDirection(flow, "flow"),
+            flow.notes + "\n" + (flow.pose ? "" : flowDirection(j.items[i].framing)) + productDirection(flow, "flow")) + sharedDirection(j),
           [file(j, "result-" + i + ".png"), ...(flow.pose ? [] : ref)],
           false,
           ctl.signal,
@@ -294,7 +301,7 @@ async function work(j, mode, index, framing = j.framing, identity = j.identity, 
   }
 }
 const upload = multer({
-  limits: { fileSize: 16 * 1024 * 1024, files: 8, fields: 24, fieldSize: 8192 },
+  limits: { fileSize: 16 * 1024 * 1024, files: 8, fields: 32, fieldSize: 8192 },
 }).fields([
   { name: "face", maxCount: 1 },
   { name: "product", maxCount: 5 },
@@ -358,6 +365,8 @@ app.post("/api/new", upload, async (req, res) => {
     count: +b.count,
     ratio: b.ratio,
     auto: b.auto === "true",
+    // The page asks for a prompt that also fits the other variants, if there are any.
+    variants: b.variants === "true" || (b.variants === "auto" && shopee.has(String(b.shopeeId)) && shopee.siblings(b.shopeeId).length > 0),
   };
   const imgs = await readPhotos(f);
   if (active) return res.status(409).send("Studio sedang sibuk.");
@@ -392,8 +401,54 @@ app.post("/api/edit/:id/:i", editUpload, async (req, res) => {
   if (active) return res.status(409).send("Studio sedang sibuk.");
   const job = makeEditJob(root, parent, index, edit, Number(req.body.count), req.body.auto === "true", reference);
   if (settings) Object.assign(job, settings);
+  // The panel makes one image per variant: same scene, another product of the same listing.
+  if (edit.type === "variant") {
+    const { prompt } = parent.items[index];
+    job.shopeeId = shopee.has(String(req.body.shopeeId)) ? req.body.shopeeId : null;
+    job.variants = !!parent.variants;
+    if (parent.variants && prompt && Number(req.body.duration) === job.duration) job.sharedPrompt = prompt;
+  }
   work(job, "edit");
   res.json({ id: job.id });
+});
+// Make the other variants of this listing from one finished image, one after another.
+// The last run stays listed, so the page can move on to the image made last.
+let batch = [];
+app.post("/api/variants/:id/:i", async (req, res) => {
+  const parent = jobs.get(req.params.id);
+  const index = Number(req.params.i);
+  if (active || !parent || !Number.isSafeInteger(index) || !parent.items[index])
+    return res.status(409).send("Gambar sumber tidak tersedia atau Studio sedang sibuk.");
+  const rest = parent.shopeeId ? shopee.siblings(parent.shopeeId) : [];
+  if (!rest.length) return res.status(400).send("Tidak ada variasi lain yang belum punya gambar.");
+  const photos = [];
+  for (const { id } of rest) photos.push(await normalizeReference(shopee.photo(id)));
+  if (active) return res.status(409).send("Studio sedang sibuk.");
+  const { prompt } = parent.items[index];
+  // An older prompt may name the color. Then the first variant gets a neutral one for the others.
+  let shared = parent.variants ? prompt : "";
+  const next = (n) => {
+    const job = makeEditJob(root, parent, index, readEdit({ type: "variant", count: "1" }, true), 1, !!prompt, photos[n]);
+    Object.assign(job, { shopeeId: rest[n].id, variants: true, step: n + 1 + " dari " + rest.length });
+    if (shared) job.sharedPrompt = shared;
+    batch.push(job.id);
+    return job;
+  };
+  batch = [];
+  let job = next(0);
+  res.json({ id: job.id });
+  try {
+    for (let n = 0; ; ) {
+      await work(job, "edit");
+      // Cancelled, or a problem that would also stop the next one.
+      if (job.error || ++n === rest.length) break;
+      shared ||= job.items[0].prompt;
+      job = next(n);
+    }
+  } catch (error) {
+    job.error = error.message;
+    save(job);
+  }
 });
 app.post("/api/:id/:mode/:i", express.urlencoded({extended:false}), (req, res) => {
   const { id, mode, i } = req.params,

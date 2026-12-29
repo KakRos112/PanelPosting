@@ -13,6 +13,9 @@ const types = {
   accessory:
     "Replace only the indicated accessory with its counterpart from the reference. Preserve all clothing and other accessories.",
   custom: "Apply only the localized change in the edit notes.",
+  // Another variant of the same listing, requested by the panel.
+  variant:
+    "Replace only the featured product with the variant shown in the reference. Match its exact color, pattern and any visible design difference under the original lighting. Keep the same placement, size, fit, length and folds unless the reference clearly shows otherwise. If the reference shows several items, use them the way the original wears or holds the product.",
 };
 const protections = {
   face: "Preserve the original person's exact facial identity, facial features, expression, hairstyle and skin.",
@@ -107,6 +110,7 @@ function makeEditJob(
     notes: "",
     edit,
     source: retry ? parent.source : { id: parent.id, index: sourceIndex },
+    ...(retry && parent.variants && { variants: true, sharedPrompt: parent.sharedPrompt }),
   };
   const folder = path.join(root, job.id);
   const original = path.join(

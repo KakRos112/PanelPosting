@@ -320,15 +320,19 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
 
   /** Bilah kemajuan, atau alasan antrean ditahan. */
   function drawNow() {
-    const waiting = Object.values(book.items).filter((i) => i.stage === 'queued').length;
+    const queued = Object.values(book.items).filter((i) => i.stage === 'queued');
+    const waiting = queued.length;
+    // Variasi lain menunggu gambar contohnya disetujui, lalu jalan sendiri.
+    const example = (i) => (i.twin && !i.job && !i.clicked && item(i.twin).stage === 'review' ? i.twin : '');
+    const held = waiting > 0 && queued.every(example) ? products.find((p) => p.id === example(queued[0]))?.code ?? 'contohnya' : '';
     const code = products.find((p) => p.id === now.item)?.code ?? '';
     $('makeNow').hidden = !now.running && !waiting && !now.halt;
     $('makeNow').classList.toggle('held', !now.running);
-    const stopped = now.halt || (waiting ? 'Antrean belum dilanjutkan.' : '');
+    const stopped = now.halt || (held ? `Setujui dulu gambar ${held}. Variasi lainnya mengikuti gambar itu.` : waiting ? 'Antrean belum dilanjutkan.' : '');
     $('makeText').textContent = now.running ? `${code} ${now.text}`.trim() : stopped;
     $('makeLeft').textContent = waiting ? `${waiting} menunggu` : '';
     $('makeStop').hidden = !now.running;
-    $('makeResume').hidden = now.running || !waiting;
+    $('makeResume').hidden = now.running || !waiting || (!!held && !now.halt);
     $('makeFlow').hidden = now.running && !now.flow;
     $('makeLock').hidden = !now.flow || !now.unlocked;
   }
@@ -339,7 +343,7 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
   /** `need`: kredit yang dibutuhkan. Bila ada, akun Flow bisa dipilih dan pilihannya diteruskan ke `run`. `songs`: pilihan lagu, bila lagunya bisa dipilih. */
   function confirm(title, text, yes, run, need = 0, songs = null) {
     const box = $('sureDialog');
-    $('sureStyle').hidden = $('sureCheckLabel').hidden = true;
+    $('sureStyle').hidden = $('sureCheckLabel').hidden = $('sureSameLine').hidden = true;
     $('sureSongLine').hidden = !songs;
     if (songs) {
       $('sureSong').replaceChildren(...songs);
@@ -396,6 +400,19 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     hint(ok, yes);
     submit(box, () => run($('sureFlow').value));
   }
+  /** Tawarkan satu gambar contoh untuk variasi dari produk yang sama. `drawn`: yang sudah punya gambar dan tidak dibuat ulang. */
+  function offerSame(list, drawn) {
+    const groups = Map.groupBy(list.filter((p) => p.title.trim()), (p) => p.title.trim());
+    const lines = [...groups.values()].map((group) => {
+      const first = group.find(drawn) ?? group.at(-1); // daftarnya dari yang terbaru, jadi ini yang pertama ditambahkan
+      const rest = group.filter((p) => p !== first && !drawn(p));
+      return rest.length ? `${rest.map((p) => p.code).join(', ')} mengikuti gambar ${first.code}.` : '';
+    }).filter(Boolean);
+    $('sureSameLine').hidden = !lines.length;
+    $('sureSame').checked = book.same;
+    $('sureSameNote').textContent = `${lines.join(' ')} Model, pose, dan latarnya sama; hanya produknya yang diganti.`;
+  }
+  const sameChosen = () => ($('sureSameLine').hidden ? null : $('sureSame').checked);
   // ---------- Gaya: ikut riwayat Studio ----------
   let style = ''; // yang dipilih di dialog
   let action = 'makeDraw'; // tombol yang membuka dialognya
@@ -442,7 +459,7 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     $('styleDone').lastElementChild.textContent = setup.action === 'makeRun' ? 'Selesai, lanjut Buat video' : 'Selesai, lanjut Buat gambar';
   };
   $('sureStudio').onclick = () => {
-    setup = { action, ids: [...picked], kind, check: $('sureCheck').checked, switch: $('sureSwitch').checked, flow: $('sureFlow').value, song: $('sureSong').value };
+    setup = { action, ids: [...picked], kind, check: $('sureCheck').checked, same: $('sureSame').checked, switch: $('sureSwitch').checked, flow: $('sureFlow').value, song: $('sureSong').value };
     $('sureDialog').close();
     showTab('studio');
     studio.openForm();
@@ -519,6 +536,7 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
     const from = back;
     back = null;
     follow(!!from);
+    if (from) $('sureSame').checked = from.same;
     if (from && !$('sureCheckLabel').hidden) {
       $('sureCheck').checked = from.check;
       $('sureSwitch').checked = from.switch;
@@ -647,9 +665,10 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
       ].filter(Boolean).join(' ');
       const songs = await songChoices(ids.some((id) => item(id).music));
       confirm(`Buat video ${ids.length} produk?`, words(plan), 'Buat video', async (flow) => {
-        started(await invoke('produce_start', { ids, goal: 'video', ...(bare ? await styleChosen() : { style: null }), flow, switch: (plan.credits || bare) && book.flows.length > 1 ? $('sureSwitch').checked : null, music: songPicked(), check: bare ? $('sureCheck').checked : null }));
+        started(await invoke('produce_start', { ids, goal: 'video', ...(bare ? await styleChosen() : { style: null }), flow, switch: (plan.credits || bare) && book.flows.length > 1 ? $('sureSwitch').checked : null, music: songPicked(), check: bare ? $('sureCheck').checked : null, same: sameChosen() }));
       }, plan.credits || (bare ? PRICE : 0), songs);
       $('sureCheckLabel').hidden = !bare;
+      offerSame(list, (p) => p.images.length > 0 || bound(p.id));
       $('sureCheck').onchange = () => ($('sureText').textContent = words(shown));
       if (bare) await showStyles(async () => {
         const next = await planned(style, tweaks.duration ? Number(tweaks.duration) : null);
@@ -674,7 +693,8 @@ export function createProduce({ showTab, el, icon, hint, notice, submit, menu, d
         plan.review ? 'Hasilnya menunggu di Periksa gambar.' : 'Hasilnya langsung masuk ke Siap dibuat video.',
         again && `${again} di antaranya sudah punya gambar. Gambar lamanya tetap ada di Rupa Studio.`,
       ].filter(Boolean).join(' ');
-      confirm(`Buat gambar ${ids.length} produk?`, text, 'Buat gambar', async () => started(await invoke('produce_start', { ids, goal: 'image', ...await styleChosen() })));
+      confirm(`Buat gambar ${ids.length} produk?`, text, 'Buat gambar', async () => started(await invoke('produce_start', { ids, goal: 'image', ...await styleChosen(), same: sameChosen() })));
+      offerSame(list, () => false);
       await showStyles(async () => {});
     } catch (error) {
       notice(String(error), 'fail');
