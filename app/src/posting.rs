@@ -256,6 +256,11 @@ pub fn retry(data: &mut Data, ids: &[String], now: u64) -> Result<(), String> {
     list.iter().try_for_each(|id| act(data, id, "time", Some(now), now))
 }
 
+/// Kegagalan yang mungkin hilang bila dicoba lagi. Salah akun, produk yang memang tidak ada, dan langkah Berhenti hasilnya akan sama.
+pub fn worth_again(error: &str) -> bool {
+    !["Dihentikan.", "Berhenti di langkah", "login sebagai @", "Tidak ada produk yang", "Nama produknya kosong"].iter().any(|t| error.contains(t))
+}
+
 /// Sisa pekerjaan dari aplikasi yang ditutup di tengah jalan. Hasilnya true bila ada yang berubah.
 pub fn recover(data: &mut Data, now: u64) -> bool {
     let mut any = false;
@@ -316,6 +321,15 @@ mod tests {
     use crate::store::{Account, Step};
 
     const NOW: u64 = 1_800_000_000_000;
+
+    #[test]
+    fn only_passing_trouble_is_tried_again() {
+        assert!(worth_again("Tunggu beranda muncul: \"Beranda\" di dekat \"Toko\" tidak ada di layar HP setelah 20 detik."));
+        assert!(worth_again("Username tidak terbaca di profil TikTok HP."));
+        for text in ["Dihentikan.", "Berhenti di langkah 4 sebelum Publish.", "TikTok di HP login sebagai @a, bukan @b.", "Pilih produk yang cocok: Tidak ada produk yang sama atau sejenis dengan \"X\""] {
+            assert!(!worth_again(text), "{text}");
+        }
+    }
 
     fn step(action: &str) -> Step {
         Step { action: action.into(), label: action.into(), target: "//a".into(), ..Default::default() }

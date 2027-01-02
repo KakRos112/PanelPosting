@@ -89,6 +89,12 @@ impl Adb {
         self.shell(serial, "dumpsys window | grep mCurrentFocus || true")
     }
 
+    /// Popup milik salah satu aplikasi ini sedang menutupi halamannya.
+    pub fn popup(&self, serial: &str, packages: &[String]) -> Result<bool, String> {
+        let text = self.shell(serial, "dumpsys window | grep mCurrentFocus; dumpsys window windows | grep -E 'Window #|ty='")?;
+        Ok(popup(&text, packages))
+    }
+
     /// Semua HP yang tersambung USB. Emulator dan ADB lewat jaringan dilewati.
     pub fn phones(&self) -> Result<Vec<Phone>, String> {
         // Server ADB mewarisi pipa keluaran, sehingga harus dinyalakan tanpa pipa.
@@ -286,6 +292,15 @@ impl Adb {
     }
 }
 
+/// Jendela yang sedang aktif milik salah satu paket ini dan jenisnya popup. Halaman biasa berjenis BASE_APPLICATION, popup di atasnya APPLICATION.
+fn popup(text: &str, packages: &[String]) -> bool {
+    let Some(focus) = text.lines().find_map(|l| l.trim().strip_prefix("mCurrentFocus=")) else { return false };
+    let Some(id) = focus.split_whitespace().next().filter(|_| packages.iter().any(|p| focus.contains(&format!(" {p}/")))) else { return false };
+    let mut lines = text.lines().skip_while(|l| !(l.contains("Window #") && l.contains(&format!("{id} "))));
+    lines.next();
+    lines.take_while(|l| !l.contains("Window #")).any(|l| l.split_whitespace().any(|w| w == "ty=APPLICATION"))
+}
+
 /// Nama aman untuk HP, berbeda untuk tiap isi video. Tiap video punya folder sendiri, yang tampil sebagai album berisi satu video.
 pub fn remote_name(file: &Path) -> Result<String, String> {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -355,6 +370,18 @@ mod tests {
         let text = "List of devices attached\nemulator-5562\toffline\n192.168.1.2:5555\tdevice\naaa\tunauthorized\nbbb\tdevice\n";
         let found: Vec<_> = list(text).into_iter().map(|p| (p.serial, p.state)).collect();
         assert_eq!(found, [("aaa".to_string(), "izin".to_string()), ("bbb".into(), "siap".into())]);
+    }
+
+    #[test]
+    fn popup_is_told_apart_from_its_page() {
+        let dump = |focus: &str| format!(
+            "  mCurrentFocus=Window{{{focus}}}\n  Window #12 Window{{4ce7e8a u0 com.ss.android.ugc.trill/a.Host}}:\n    mAttrs={{(0,0)(fillxfill) ty=APPLICATION fmt=TRANSLUCENT\n  Window #13 Window{{ddae56 u0 com.ss.android.ugc.trill/a.Host}}:\n    mAttrs={{(0,0)(fillxfill) ty=BASE_APPLICATION fmt=TRANSLUCENT\n"
+        );
+        let own = ["com.ss.android.ugc.trill".to_string()];
+        assert!(popup(&dump("4ce7e8a u0 com.ss.android.ugc.trill/a.Host"), &own));
+        assert!(!popup(&dump("ddae56 u0 com.ss.android.ugc.trill/a.Host"), &own));
+        assert!(!popup(&dump("4ce7e8a u0 com.ss.android.ugc.trill/a.Host"), &["com.shopee.id".to_string()]));
+        assert!(!popup("  mCurrentFocus=null\n", &own));
     }
 
     #[test]

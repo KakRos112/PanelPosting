@@ -10,9 +10,11 @@ mod flow;
 mod log;
 mod mirror;
 mod notify;
+mod ocr;
 mod phone;
 mod posting;
 mod produce;
+mod product;
 mod runner;
 mod rupa;
 mod screen;
@@ -980,7 +982,16 @@ fn execute(handle: &AppHandle, app: &App, one: MutexGuard<'_, ()>, work: Work) -
     let _ = handle.emit("begin", job);
     view::tell(handle, "berjalan");
     let begun = Instant::now();
-    let done = run_steps(handle, app, &work);
+    let mut done = run_steps(handle, app, &work);
+    // Gangguan sesaat di HP (layar lambat, popup, kabel) dicoba sekali lagi dari awal, hanya bila Posting pasti belum ditekan.
+    if let (Some(id), Err(text)) = (&work.posting, &done) {
+        let untouched = app.data().postings.iter().any(|p| p.id == *id && p.status == Status::Running);
+        if !work.account.kind.is_empty() && untouched && !app.stop.load(Ordering::SeqCst) && posting::worth_again(text) {
+            app.note(handle, Entry { kind: "skip".into(), text: "Gagal sebelum Posting ditekan. Dicoba sekali lagi dari awal.".into(), detail: text.clone(), ..Default::default() });
+            app.job.lock().unwrap().results.clear();
+            done = run_steps(handle, app, &work);
+        }
+    }
     if let Some(id) = &work.posting {
         close_posting(handle, app, id, &done);
     }
@@ -1049,8 +1060,11 @@ fn run_steps(handle: &AppHandle, app: &App, work: &Work) -> Result<String, Strin
                 Ok(text) => ("ok", text),
                 Err(text) => (if app.stop.load(Ordering::SeqCst) { "stop" } else { "fail" }, text),
             };
-            app.note(handle, Entry { kind: kind.into(), step: "Cek akun".into(), text: text.clone(), seconds: begun.elapsed().as_secs_f64(), ..Default::default() });
+            let seconds = begun.elapsed().as_secs_f64();
+            let shot = if kind == "fail" { keep_shot(app, &mut phone).unwrap_or_default() } else { String::new() };
+            app.note(handle, Entry { kind: kind.into(), step: "Cek akun".into(), text: text.clone(), seconds, shot, ..Default::default() });
             found?;
+            phone.settle(&task.steps)?;
         }
         return walk(handle, app, work, &vars, &mut phone);
     }

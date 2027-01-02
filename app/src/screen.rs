@@ -5,6 +5,10 @@ use serde::Serialize;
 
 const DUMP: &str = "/data/local/tmp/panel-ui.xml";
 
+/// Pembaca layar sendiri; sumbernya di `app/reader`.
+const READER: &[u8] = include_bytes!("../reader/reader.jar");
+const READER_JAR: &str = "/data/local/tmp/panel-reader.jar";
+
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Node {
     pub text: String,
@@ -27,9 +31,22 @@ pub fn read(adb: &Adb, serial: &str) -> Result<Vec<Node>, String> {
         &format!("rm -f {DUMP}; uiautomator dump {DUMP} >/dev/null 2>&1; cat {DUMP} 2>/dev/null; rm -f {DUMP}"),
     )?;
     if !xml.contains("<hierarchy") {
-        return Err("Layar HP tidak bisa dibaca, biasanya karena video sedang berputar. Pakai sasaran Titik di layar untuk langkah ini.".into());
+        // `uiautomator dump` menyerah bila layarnya tidak pernah diam, misalnya beranda TikTok yang memutar video.
+        return glance(adb, serial)
+            .map_err(|_| "Layar HP tidak bisa dibaca, biasanya karena video sedang berputar. Pakai sasaran Titik di layar untuk langkah ini.".into());
     }
     parse(&xml)
+}
+
+/// Baca layar tanpa menunggunya diam, untuk halaman yang terus berubah. Hanya membaca, tidak mengetuk apa pun.
+pub fn glance(adb: &Adb, serial: &str) -> Result<Vec<Node>, String> {
+    let file = std::env::temp_dir().join(format!("panel-reader-{}.jar", uuid::Uuid::new_v4()));
+    std::fs::write(&file, READER).map_err(|e| format!("Pembaca layar tidak bisa disiapkan: {e}"))?;
+    let sent = adb.on(serial, &["push", &file.to_string_lossy(), READER_JAR]);
+    let _ = std::fs::remove_file(&file);
+    sent?;
+    let xml = adb.shell(serial, &format!("CLASSPATH={READER_JAR} app_process / Reader"))?;
+    parse(xml.find("<?xml").map_or(xml.as_str(), |at| &xml[at..]))
 }
 
 fn parse(xml: &str) -> Result<Vec<Node>, String> {

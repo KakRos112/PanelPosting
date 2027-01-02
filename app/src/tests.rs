@@ -311,3 +311,76 @@ fn hidden_window_can_prepare_a_real_video() {
     window::place(port, false).unwrap();
     assert_eq!(shown, 0);
 }
+
+/// Cek akun di HP sungguhan: username terbaca dari profil TikTok, lalu TikTok kembali ke beranda walau tugasnya tanpa langkah Buka TikTok. Tidak memposting apa pun.
+/// `PANEL_UJI_HP` berisi nomor seri HP dan `PANEL_UJI_AKUN` username yang login: `cargo test real_phone -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_phone_account_check_returns_home() {
+    use crate::{adb::Adb, phone, runner::Driver};
+    let (serial, user) = (std::env::var("PANEL_UJI_HP").unwrap(), std::env::var("PANEL_UJI_AKUN").unwrap());
+    let adb = Adb { dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\tools\scrcpy") };
+    let (stop, app) = (AtomicBool::new(false), phone::app("tiktok"));
+    let mut phone = phone::Phone { app, opened: app.into(), strayed: Default::default(), adb: &adb, serial: &serial, video: "", stop: &stop, live: &|| None };
+    adb.wake(&serial).unwrap();
+    println!("{}", phone.verify(&user).unwrap());
+    let step = |action: &str, target: &str| Step { action: action.into(), by: "text".into(), target: target.into(), timeout: 30.0, ..Default::default() };
+    assert!(!adb.foreground(&serial).unwrap().contains("ProfileEdit"), "halaman Edit profil tidak boleh dibuka");
+    phone.settle(&[]).unwrap();
+    phone.act(&step("wait", "Beranda"), "").unwrap();
+}
+
+/// Popup sungguhan di atas profil TikTok (kotak info jumlah suka) menyembunyikan username, lalu `uncover` menutupnya. Tidak mengubah apa pun di akunnya.
+#[test]
+#[ignore]
+fn real_phone_popup_over_the_profile_is_closed() {
+    use crate::{adb::Adb, phone, screen};
+    let (serial, user) = (std::env::var("PANEL_UJI_HP").unwrap(), std::env::var("PANEL_UJI_AKUN").unwrap());
+    let adb = Adb { dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\tools\scrcpy") };
+    let (stop, app) = (AtomicBool::new(false), phone::app("tiktok"));
+    let phone = phone::Phone { app, opened: app.into(), strayed: Default::default(), adb: &adb, serial: &serial, video: "", stop: &stop, live: &|| None };
+    let named = || screen::glance(&adb, &serial).unwrap().iter().any(|n| n.text == format!("@{user}"));
+    adb.wake(&serial).unwrap();
+    phone.verify(&user).unwrap();
+    assert!(!phone.uncover().unwrap(), "profil tanpa popup tidak boleh ditutup");
+    let nodes = screen::glance(&adb, &serial).unwrap();
+    let (x, y) = screen::find(&nodes, "text", "Suka", "").expect("jumlah suka tampil").center();
+    adb.shell(&serial, &format!("input tap {x} {y}")).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!named(), "popup seharusnya menyembunyikan username");
+    assert!(phone.uncover().unwrap(), "popup seharusnya dikenali dan ditutup");
+    assert!(named(), "username seharusnya terbaca lagi");
+    phone.settle(&[]).unwrap();
+}
+
+/// Cari dan pilih produk di HP sungguhan, sampai halaman nama produknya. Tidak menyimpan produknya ke video dan tidak memposting.
+/// `PANEL_UJI_HP` nomor seri HP, `PANEL_UJI_VIDEO` berkas videonya, `PANEL_UJI_JUDUL` judul produk.
+#[test]
+#[ignore]
+fn real_phone_finds_the_product() {
+    use crate::{adb::Adb, phone, runner::{Done, Driver}, store::Content, template};
+    let var = |name: &str| std::env::var(name).unwrap();
+    let (serial, video, title) = (var("PANEL_UJI_HP"), var("PANEL_UJI_VIDEO"), var("PANEL_UJI_JUDUL"));
+    let adb = Adb { dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\tools\scrcpy") };
+    let (stop, app) = (AtomicBool::new(false), phone::app("tiktok"));
+    let mut phone = phone::Phone { app, opened: app.into(), strayed: Default::default(), adb: &adb, serial: &serial, video: &video, stop: &stop, live: &|| None };
+    let vars = phone::vars(app, &Content::default(), &title, "");
+    adb.wake(&serial).unwrap();
+    for step in phone::tiktok() {
+        let begun = std::time::Instant::now();
+        let value = template::fill(&step.value, &vars, &[]).unwrap();
+        // Layar yang mati sendiri di tengah tugas tidak boleh menggagalkannya.
+        if ["Berikutnya", "Pilih produk yang cocok"].contains(&step.label.as_str()) {
+            adb.sleep(&serial).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        let text = match phone.act(&step, &value).unwrap_or_else(|e| panic!("{}: {e}", step.label)) {
+            Done::Ok(text) | Done::Skipped(text) | Done::Halt(text) => text,
+        };
+        println!("{:>5.1} {}: {text}", begun.elapsed().as_secs_f64(), step.label);
+        if step.action == "product" {
+            return;
+        }
+    }
+    panic!("langkah produk tidak ada");
+}
